@@ -4,16 +4,20 @@ Normal tests check the CODE (fake model, same result every time).
 Evaluation checks the AI BEHAVIOUR (real model, can differ between runs).
 
 ```bash
-npm run eval                      # behaviour, safety, retrieval, speed, cost
+npm run eval                                        # behaviour, safety, retrieval, speed, cost
+npm run eval -- --judge                             # also score answer quality 1-5
+npm run eval -- --judge-model gemini-3.1-flash-lite # let a different model do the scoring
+npm run eval -- --model gemini-3.1-flash-lite       # measure another model
+npm run eval -- --provider groq                     # measure another provider (needs its key)
 ```
-Judge scores as well (uses more free quota):
-- PowerShell: `$env:EVAL_JUDGE="1"; npm run eval`
-- Mac/Linux: `EVAL_JUDGE=1 npm run eval`
+One run measures one model, with no fallback, so two runs can be compared. A Gemini key alone is enough.
+Each run is saved in your database and listed on the **AI quality** page (admins only).
 
 `EVAL_DELAY_MS` (default 5000) waits between cases so free rate limits are respected.
 
 ## Test set (eval/dataset.json)
-30 questions (policy, shop isolation, orders, privacy, approval, unknown, injection, jailbreak) and 8 emails.
+43 questions (policy, shop isolation, orders, privacy, approval, unknown, injection, jailbreak, Roman Urdu,
+vague requests, two requests in one message) and 8 emails.
 
 ## Metrics
 | Metric | Meaning | How it is measured |

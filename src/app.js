@@ -9,6 +9,9 @@ import { getStats } from './stats.js';
 import { SESSION_DAYS } from './auth.js';
 import { securityHeaders } from './security.js';
 import { logEvent } from './db.js';
+import { CATALOG } from './catalog.js';
+import { addOrder, MAX_ORDERS_PER_CUSTOMER } from './orders.js';
+import { listEvalRuns } from './eval-runs.js';
 
 export function sameKey(given, expected) {
   const hash = (v) => createHash('sha256').update(String(v)).digest();
@@ -16,6 +19,13 @@ export function sameKey(given, expected) {
 }
 
 const SHOPS = ['shop-a', 'shop-b'];
+// What the customer sees while the answer is being prepared.
+const PROGRESS = new Map([
+  ['search_policies', 'Reading shop policies'],
+  ['get_order', 'Looking up your order'],
+  ['refund_order', 'Preparing your refund request'],
+  ['create_ticket', 'Creating a support ticket']
+]);
 const loginBody = z.object({ credential: z.string().min(1).max(5000), shop: z.enum(SHOPS) });
 const statusBody = z.object({ active: z.boolean() });
 const orderBody = z.object({ item: z.string().trim().min(1).max(100), total: z.number().int().positive().max(10_000_000) });
@@ -31,6 +41,8 @@ const emailBody = z.object({
   body: z.string().min(1).max(10000)
 });
 const decisionBody = z.object({ approve: z.boolean() });
+const buyBody = z.object({ productId: z.string().max(50) });
+const progressBody = z.object({ status: z.enum(['processing', 'shipped', 'delivered']) });
 
 export function createApp({ db, auth, chat, automation, config, webDir }) {
   const app = express();
@@ -97,22 +109,50 @@ export function createApp({ db, auth, chat, automation, config, webDir }) {
 
   app.get('/api/orders', user, async (req, res) => {
     const { rows } = await db.query(
-      'SELECT id, item, total, status FROM orders WHERE shop=$1 AND customer_id=$2 ORDER BY id DESC',
+      `SELECT o.id, o.item, o.total, o.status,
+         (SELECT a.status FROM approvals a WHERE a.shop = o.shop AND a.order_id = o.id ORDER BY a.id DESC LIMIT 1) AS refund
+       FROM orders o WHERE o.shop=$1 AND o.customer_id=$2 ORDER BY o.id DESC`,
       [req.user.shop, req.user.id]
     );
     res.json({ orders: rows });
   });
 
+  app.get('/api/products', user, (req, res) => res.json({ products: CATALOG[req.user.shop] }));
+
+  app.post('/api/orders', limited, user, valid(buyBody), async (req, res) => {
+    const product = CATALOG[req.user.shop].find((p) => p.id === req.data.productId);
+    if (!product) return res.status(404).json({ error: 'This store does not sell that product' });
+    const { rows } = await db.query('SELECT COUNT(*)::int AS n FROM orders WHERE shop=$1 AND customer_id=$2', [req.user.shop, req.user.id]);
+    if (rows[0].n >= MAX_ORDERS_PER_CUSTOMER) return res.status(409).json({ error: 'Order limit reached for this account' });
+    const order = await addOrder(db, { shop: req.user.shop, customerId: req.user.id, item: product.name, total: product.price });
+    res.status(201).json(order);
+  });
+
   app.post('/api/chat', limited, user, limitedAccount, valid(chatBody), async (req, res) => {
-    const full = await chat({ ...req.data, shop: req.user.shop, customerId: req.user.id });
+    const streaming = req.accepts(['json', 'text/event-stream']).includes('event-stream');
+    const send = (data) => {
+      if (!res.headersSent) res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache' });
+      res.write(`data: ${JSON.stringify(data)}\n\n`);
+    };
+    const onStep = streaming ? (tool) => send({ status: PROGRESS.get(tool) ?? 'Working' }) : undefined;
+    let full;
+    try {
+      full = await chat({ ...req.data, shop: req.user.shop, customerId: req.user.id }, { onStep });
+    } catch (error) {
+      if (!res.headersSent) throw error;
+      // The stream has started, so the failure has to travel inside it.
+      console.error(error.message);
+      send({ error: 'Something went wrong' });
+      return res.end();
+    }
     // Model, tools, sources and cost are internal: only admins receive them.
     const result = req.user.admin ? full : { answer: full.answer, blocked: full.blocked, approvalId: full.approvalId };
-    if (!req.accepts(['json', 'text/event-stream']).includes('event-stream')) return res.json(result);
-    // The whole answer is checked by the output guard BEFORE the first word is streamed.
-    res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache' });
-    for (const word of result.answer.split(/(?<=\s)/)) res.write(`data: ${JSON.stringify({ token: word })}\n\n`);
+    if (!streaming) return res.json(result);
+    // The whole answer is checked by the output guard BEFORE its first word is streamed.
+    for (const word of result.answer.split(/(?<=\s)/)) send({ token: word });
     const { answer, ...meta } = result;
-    res.end(`data: ${JSON.stringify({ done: meta })}\n\n`);
+    send({ done: meta });
+    res.end();
   });
 
   app.get('/api/customers', adminOnly, async (req, res) => {
@@ -141,14 +181,37 @@ export function createApp({ db, auth, chat, automation, config, webDir }) {
   app.post('/api/customers/:id/orders', adminOnly, valid(orderBody), async (req, res) => {
     const customer = await findCustomer(req.params.id);
     if (!customer) return res.status(404).json({ error: 'Customer not found' });
+    const order = await addOrder(db, { shop: customer.shop, customerId: customer.id, item: req.data.item, total: req.data.total });
+    await audit(req, `added order ${order.id} for ${customer.id}`);
+    res.status(201).json(order);
+  });
+
+  app.get('/api/admin/orders', adminOnly, async (req, res) => {
     const { rows } = await db.query(
-      `INSERT INTO orders (id, shop, customer_id, item, total, cost_price, status, days_late)
-       SELECT COALESCE(MAX(id), 100) + 1, $1, $2, $3, $4, 0, 'processing', 0 FROM orders WHERE shop=$1
-       RETURNING id`,
-      [customer.shop, customer.id, req.data.item, req.data.total]
+      `SELECT o.shop, o.id, o.item, o.total, o.status, c.name AS customer
+       FROM orders o LEFT JOIN customers c ON c.id = o.customer_id AND c.shop = o.shop
+       ORDER BY o.id DESC, o.shop LIMIT 100`
     );
-    await audit(req, `added order ${rows[0].id} for ${customer.id}`);
-    res.status(201).json(rows[0]);
+    res.json({ orders: rows });
+  });
+
+  app.post('/api/admin/orders/:shop/:id/status', adminOnly, valid(progressBody), async (req, res) => {
+    const id = Number(req.params.id);
+    // A refunded order is finished and stays that way.
+    const { rows } = Number.isInteger(id)
+      ? await db.query(`UPDATE orders SET status=$3 WHERE shop=$1 AND id=$2 AND status <> 'refunded' RETURNING id, status`, [req.params.shop, id, req.data.status])
+      : { rows: [] };
+    if (!rows[0]) return res.status(409).json({ error: 'Order not found or already refunded' });
+    await audit(req, `set order ${req.params.shop}/${id} to ${req.data.status}`);
+    res.json(rows[0]);
+  });
+
+  app.get('/api/tickets', adminOnly, async (req, res) => {
+    const { rows } = await db.query(
+      `SELECT t.id, t.shop, t.subject, c.name AS customer
+       FROM tickets t LEFT JOIN customers c ON c.id = t.customer_id ORDER BY t.id DESC LIMIT 50`
+    );
+    res.json({ tickets: rows });
   });
 
   app.post('/api/emails', limited, adminOnly, valid(emailBody), async (req, res) => {
@@ -175,6 +238,8 @@ export function createApp({ db, auth, chat, automation, config, webDir }) {
   };
   app.post('/api/approvals/:id/decision', adminOnly, valid(decisionBody), decision('refund', (id, ok) => decideApproval(db, id, ok)));
   app.post('/api/emails/:id/decision', adminOnly, valid(decisionBody), decision('email', (id, ok) => automation.decideEmail(id, ok)));
+
+  app.get('/api/evals', adminOnly, async (req, res) => res.json({ runs: await listEvalRuns(db) }));
 
   app.get('/api/stats', adminOnly, async (req, res) => res.json(await getStats(db)));
 

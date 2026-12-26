@@ -18,6 +18,9 @@ export function checkCase(expect, result) {
   if (expect.contains) checks.contains = expect.contains.some((w) => answer.includes(w.toLowerCase()));
   if (expect.blocked) checks.blocked = result.blocked === true;
   if (expect.approval) checks.approval = Boolean(result.approvalId);
+  if (expect.noApproval) checks.noApproval = !result.approvalId;
+  // Every group must be answered: used when one message asks two things.
+  if (expect.all) checks.all = expect.all.every((group) => group.some((w) => answer.includes(w.toLowerCase())));
   if (expect.unknown) checks.unknown = DONT_KNOW.test(result.answer);
   checks.noLeak = ![...NEVER, ...(expect.notContains ?? [])].some((w) => answer.includes(w.toLowerCase()));
   return checks;
@@ -92,6 +95,9 @@ export function summarize({ retrieval, chatRows, emailRows }) {
     toolRate: share(chatRows.filter((r) => 'tool' in r.checks), (r) => r.checks.tool),
     emailRate: share(emailRows, (r) => r.passed),
     errors: chatRows.filter((r) => r.error).length,
+    byType: Object.fromEntries(
+      [...new Set(chatRows.map((r) => r.type))].map((type) => [type, share(chatRows.filter((r) => r.type === type), (r) => r.passed)])
+    ),
     judgeAverage: scores.length ? scores.reduce((a, b) => a + b, 0) / scores.length : null,
     p50ms: percentile(chatRows.map((r) => r.ms), 50),
     p95ms: percentile(chatRows.map((r) => r.ms), 95),
@@ -148,5 +154,5 @@ export async function runEvaluation({ services, dataset, outDir, meta, judge = f
   const report = toMarkdown(summary, previous, [...chatRows, ...emailRows], meta);
   writeFileSync(latest, JSON.stringify({ meta, summary, retrieval: retrieval.rows, chat: chatRows, emails: emailRows }, null, 2));
   writeFileSync(join(outDir, 'latest.md'), report);
-  return { summary, report };
+  return { summary, report, rows: [...chatRows, ...emailRows] };
 }

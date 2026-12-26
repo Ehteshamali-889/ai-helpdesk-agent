@@ -11,7 +11,7 @@ export function safeArgs(text) {
   }
 }
 
-export async function runAgent({ llm, tools, ctx, system, history = [], userText, maxSteps = MAX_STEPS }) {
+export async function runAgent({ llm, tools, ctx, system, history = [], userText, maxSteps = MAX_STEPS, onStep }) {
   const messages = [{ role: 'system', content: system }, ...history, { role: 'user', content: userText }];
   const used = [];
   const sources = new Set();
@@ -31,6 +31,7 @@ export async function runAgent({ llm, tools, ctx, system, history = [], userText
     messages.push({ role: 'assistant', content: reply.message.content ?? '', tool_calls: calls });
     for (const call of calls) {
       const args = safeArgs(call.function.arguments);
+      onStep?.(call.function.name);
       const result = await tools.run(call.function.name, args, ctx);
       used.push({ name: call.function.name, args });
       for (const hit of result.results ?? []) sources.add(hit.source);

@@ -20,7 +20,7 @@ For the model: prompt injection filters on input, documents and email, output ch
 ownership in code.
 
 ## Known limits
-- No automatic alerting: someone has to read the admin desk and the server logs.
+- No automatic alerting: someone has to read the admin dashboard and the server logs.
 - Rate limits are kept in memory, per server instance.
 - One admin level for all shops; admins have no second factor beyond their Google account.
 - Pattern filters catch simple prompt injections only.

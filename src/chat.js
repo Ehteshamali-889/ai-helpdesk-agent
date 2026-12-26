@@ -37,7 +37,7 @@ export function createChat({ db, llm, tools, cacheMs = 10 * 60_000, clock = Date
     answer, sources: [], tools: [], blocked: false, cached: false, approvalId: null, ...extra
   });
 
-  return async function chat({ shop, customerId, sessionId, message }) {
+  return async function chat({ shop, customerId, sessionId, message }, { onStep } = {}) {
     const input = checkInput(message);
     if (!input.ok) {
       await logEvent(db, 'blocked_input', input.reason);
@@ -57,7 +57,7 @@ export function createChat({ db, llm, tools, cacheMs = 10 * 60_000, clock = Date
 
     let run;
     try {
-      run = await runAgent({ llm, tools, ctx: { shop, customerId }, system: systemPrompt(shop), history: past, userText: text });
+      run = await runAgent({ llm, tools, ctx: { shop, customerId }, system: systemPrompt(shop), history: past, userText: text, onStep });
     } catch (error) {
       if (!(error instanceof LlmUnavailableError || error instanceof BudgetError)) throw error;
       await logEvent(db, 'llm_unavailable', error.message);

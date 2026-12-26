@@ -6,7 +6,8 @@ import { join } from 'node:path';
 import { createApp, sameKey } from '../src/app.js';
 import { createAuth, googleVerifier } from '../src/auth.js';
 import { inlineScriptHashes } from '../src/security.js';
-import { createServices, ingestDocuments, startServer, startWorker } from '../src/bootstrap.js';
+import { createServices, ingestDocuments, prepareData, setUpOnce, startServer, startWorker } from '../src/bootstrap.js';
+import { MAX_ORDERS_PER_CUSTOMER } from '../src/orders.js';
 import { loadConfig } from '../src/config.js';
 import { createMcpServer } from '../src/mcp-server.js';
 import { Client, InMemoryTransport } from '@modelcontextprotocol/client';
@@ -114,7 +115,7 @@ describe('API', () => {
     expect(await ordersOf()).toEqual(starter);
     const add = () => admin(request(app).post('/api/customers/g-sub-cara/orders'));
     const made = await add().send({ item: 'Lamp', total: 900 }).expect(201);
-    expect(await ordersOf()).toEqual([{ id: made.body.id, item: 'Lamp', total: 900, status: 'processing' }, ...starter]);
+    expect(await ordersOf()).toEqual([{ id: made.body.id, item: 'Lamp', total: 900, status: 'processing', refund: null }, ...starter]);
     await add().send({ item: '', total: -1 }).expect(400);
 
     const list = await admin(request(app).get('/api/customers')).expect(200);
@@ -155,6 +156,44 @@ describe('API', () => {
     expect(inlineScriptHashes(undefined)).toEqual([]);
   });
 
+  it('sells only the products of the customer store, at the server price', async () => {
+    const shopper = await signIn('dana@example.com', 'shop-b');
+    const as = (req) => req.set('Cookie', shopper.cookie);
+    const { products } = (await as(request(app).get('/api/products')).expect(200)).body;
+    expect(products.map((p) => p.id)).toContain('sneakers');
+    const made = await as(request(app).post('/api/orders')).send({ productId: 'sneakers', price: 1 }).expect(201);
+    const { orders } = (await as(request(app).get('/api/orders')).expect(200)).body;
+    expect(orders[0]).toEqual({ id: made.body.id, item: 'Canvas sneakers', total: 5600, status: 'processing', refund: null });
+    await as(request(app).post('/api/orders')).send({ productId: 'desk-lamp' }).expect(404);
+    await as(request(app).post('/api/orders')).send({}).expect(400);
+    for (let n = orders.length; n < MAX_ORDERS_PER_CUSTOMER; n += 1) await as(request(app).post('/api/orders')).send({ productId: 'socks' }).expect(201);
+    await as(request(app).post('/api/orders')).send({ productId: 'socks' }).expect(409, { error: 'Order limit reached for this account' });
+  });
+
+  it('lets an admin move orders along, and shows the refund status to the customer', async () => {
+    const buyer = await signIn('erin@example.com');
+    const mine = async () => (await request(app).get('/api/orders').set('Cookie', buyer.cookie).expect(200)).body.orders;
+    const [order] = await mine();
+    const move = (shop, id, status) => admin(request(app).post(`/api/admin/orders/${shop}/${id}/status`)).send({ status });
+    await move('shop-a', order.id, 'delivered').expect(200, { id: order.id, status: 'delivered' });
+    await move('shop-a', 99999, 'shipped').expect(409);
+    await move('shop-a', 'abc', 'shipped').expect(409);
+    await move('shop-a', order.id, 'refunded').expect(400);
+
+    await services.tools.run('refund_order', { order_id: order.id, reason: 'broken' }, { shop: 'shop-a', customerId: buyer.user.id });
+    expect((await mine())[0].refund).toBe('pending');
+    const [{ id }] = (await admin(request(app).get('/api/approvals')).expect(200)).body.approvals;
+    await admin(request(app).post(`/api/approvals/${id}/decision`)).send({ approve: true }).expect(200);
+    expect((await mine())[0]).toMatchObject({ status: 'refunded', refund: 'approved' });
+    await move('shop-a', order.id, 'shipped').expect(409);
+
+    const list = (await admin(request(app).get('/api/admin/orders')).expect(200)).body.orders;
+    expect(list.find((o) => o.id === order.id && o.shop === 'shop-a')).toMatchObject({ customer: 'erin', status: 'refunded' });
+    await services.tools.run('create_ticket', { subject: 'Wrong colour' }, { shop: 'shop-a', customerId: buyer.user.id });
+    expect((await admin(request(app).get('/api/tickets')).expect(200)).body.tickets[0]).toMatchObject({ subject: 'Wrong colour', customer: 'erin' });
+    await user(request(app).get('/api/tickets')).expect(403);
+  });
+
   it('records refusals and admin actions', async () => {
     const { rows } = await services.db.query("SELECT type, detail FROM events WHERE type IN ('sign_in_refused','access_denied','admin_action')");
     expect(rows).toContainEqual({ type: 'sign_in_refused', detail: 'bad signature' });
@@ -179,6 +218,15 @@ describe('API', () => {
     const stream = await user(request(app).post('/api/chat')).set('Accept', 'text/event-stream').send({ ...question, sessionId: 'z' }).expect(200);
     expect(stream.text).toContain('data: {"token":"Delivery "}');
     expect(stream.text).toContain('"done":');
+    const live = await user(request(app).post('/api/chat')).set('Accept', 'text/event-stream').send({ sessionId: 'live', message: 'Delivery time for Lahore?' }).expect(200);
+    expect(live.text).toContain('data: {"status":"Reading shop policies"}');
+    const log = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const late = createApp({ ...services, auth, config, chat: async (input, { onStep }) => { onStep('unknown_tool'); throw new Error('secret'); } });
+    const failed = await user(request(late).post('/api/chat')).set('Accept', 'text/event-stream').send(question).expect(200);
+    expect(failed.text).toBe('data: {"status":"Working"}\n\ndata: {"error":"Something went wrong"}\n\n');
+    log.mockRestore();
+    expect((await admin(request(app).get('/api/evals')).expect(200)).body.runs).toEqual([]);
+    await user(request(app).get('/api/evals')).expect(403);
   });
 
   it('rejects bad requests and ignores a customer id sent by the browser', async () => {
@@ -187,7 +235,7 @@ describe('API', () => {
     const chat = vi.fn(async () => ({ answer: 'ok' }));
     const spied = createApp({ ...services, auth, config, chat });
     await user(request(spied).post('/api/chat')).send({ ...question, shop: 'shop-b', customerId: 'bilal' }).expect(200);
-    expect(chat).toHaveBeenCalledWith({ ...question, shop: 'shop-a', customerId: 'ali' });
+    expect(chat).toHaveBeenCalledWith({ ...question, shop: 'shop-a', customerId: 'ali' }, { onStep: undefined });
     await user(request(app).post('/api/chat')).set('Content-Type', 'application/json').send('{broken').expect(400, { error: 'Invalid request' });
   });
 
@@ -241,6 +289,27 @@ describe('API', () => {
 });
 
 describe('start-up', () => {
+  it('stores sample data and documents once, and again only when they change', async () => {
+    const fresh = await createServices(config, { fetchImpl: fakeModel, deferSetup: true });
+    const count = async () => (await fresh.db.query('SELECT COUNT(*)::int AS n FROM orders')).rows[0].n;
+    expect(await count()).toBe(0);
+    const ingest = vi.spyOn(fresh.rag, 'ingest');
+    expect(await setUpOnce(fresh, config)).toBe(true);
+    expect(await setUpOnce(fresh, config)).toBe(false);
+    expect(ingest).toHaveBeenCalledTimes(1);
+    expect(await count()).toBeGreaterThan(0);
+    expect(await setUpOnce(fresh, { ...config, embeddings: 'other' })).toBe(true);
+
+    const log = { log: vi.fn() };
+    const hosted = { ...config, databaseUrl: 'postgres://kept' };
+    await prepareData(fresh, hosted, log);
+    expect(ingest).toHaveBeenCalledTimes(3);
+    ingest.mockRejectedValueOnce(new Error('model down'));
+    await prepareData(fresh, { ...hosted, embeddings: 'changed' }, log);
+    expect(log.log).toHaveBeenCalledWith('Documents not refreshed: model down');
+    await fresh.db.close();
+  });
+
   it('starts, serves and stops; loads documents into memory', async () => {
     const log = { log: vi.fn(), error: vi.fn() };
     const running = await startServer({ ...config, port: 0 }, { fetchImpl: fakeModel, log, verify });

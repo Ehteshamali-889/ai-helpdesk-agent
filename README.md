@@ -13,19 +13,21 @@ looks up orders with tools, holds refunds until a person approves them and triag
 - **Grounded answers**: retrieval over each shop's documents, with the sources shown.
 - **Tool calling agent**: order lookup, tickets and refund requests, with a step limit.
 - **Human in the loop**: refunds and risky email replies wait for an admin.
-- **Google Sign-In** with customer and admin roles; an admin desk to manage customers and orders.
+- **Google Sign-In** with customer and admin roles; an admin dashboard with separate pages for refunds, orders, customers, inbox, tickets, quality and cost.
 - **Email triage**: a queue with retries that classifies, drafts and sends only low risk replies.
 - **Provider fallback** across Gemini, Groq and OpenRouter, with a daily token budget and cost log.
 - **Guardrails**: prompt injection and data leak checks, rate limits, security headers.
 - **MCP server** exposing the same tools to MCP clients.
-- **Evaluation suite** with a release gate, and tests that need no network or API key.
+- **Store and order tracking**: customers place orders, admins move them to shipped and delivered.
+- **Evaluation suite** with a release gate and an **AI quality** page that compares models.
+- **Tests** that need no network or API key.
 
 ## Architecture
 
 ```mermaid
 flowchart LR
   C[Customer web chat] --> API[Express API]
-  A[Admin desk] --> API
+  A[Admin dashboard] --> API
   E[Incoming email] --> Q[(Email queue)]
   API --> G[Guardrails] --> AG[Agent loop]
   Q --> W[Worker] --> AG

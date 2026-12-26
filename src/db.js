@@ -39,6 +39,10 @@ CREATE TABLE IF NOT EXISTS emails (
   body text NOT NULL, status text NOT NULL DEFAULT 'queued', category text, urgency text, mood text,
   draft text, reason text, attempts int NOT NULL DEFAULT 0, run_after timestamptz NOT NULL DEFAULT now(),
   locked_at timestamptz, created timestamptz NOT NULL DEFAULT now());
+CREATE TABLE IF NOT EXISTS meta (key text PRIMARY KEY, value text NOT NULL);
+CREATE TABLE IF NOT EXISTS eval_runs (
+  id serial PRIMARY KEY, model text NOT NULL, judge_model text, summary jsonb NOT NULL, failed jsonb NOT NULL,
+  created timestamptz NOT NULL DEFAULT now());
 CREATE TABLE IF NOT EXISTS reports (
   day date PRIMARY KEY, body text NOT NULL);
 `;

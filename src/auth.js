@@ -2,15 +2,10 @@
 // so blocking a customer takes effect on their very next request.
 import { createHash, randomBytes } from 'node:crypto';
 import { OAuth2Client } from 'google-auth-library';
+import { CATALOG } from './catalog.js';
+import { addOrder } from './orders.js';
 
 export const SESSION_DAYS = 7;
-// Every new account starts with two orders, so tracking and refunds work from the first visit.
-const STARTER_ORDERS = `
-INSERT INTO orders (id, shop, customer_id, item, total, cost_price, status, days_late)
-SELECT last.id + v.n, $1::text, $2::text, v.item, v.total, 0, v.status, 0
-FROM (SELECT COALESCE(MAX(id), 100) AS id FROM orders WHERE shop = $1::text) last,
-  (VALUES (1, 'Ceramic mug set', 1800, 'delivered'), (2, 'Wall clock', 2400, 'shipped')) AS v(n, item, total, status)
-ON CONFLICT DO NOTHING`;
 const hash = (token) => createHash('sha256').update(token).digest('hex');
 
 export function googleVerifier(clientId, client = new OAuth2Client()) {
@@ -41,7 +36,11 @@ export function createAuth({ db, adminEmails, verify }) {
       'INSERT INTO customers (id, shop, name, email, google_sub) VALUES ($1,$2,$3,$4,$5) RETURNING *',
       [`g-${sub}`, shop, name, email, sub]
     );
-    await db.query(STARTER_ORDERS, [shop, `g-${sub}`]);
+    // Two orders from the start, so tracking and refunds work from the first visit.
+    for (const [index, status] of ['delivered', 'shipped'].entries()) {
+      const product = CATALOG[shop][index];
+      await addOrder(db, { shop, customerId: `g-${sub}`, item: product.name, total: product.price, status });
+    }
     return created.rows[0];
   }
 

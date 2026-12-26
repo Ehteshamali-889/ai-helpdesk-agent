@@ -3,7 +3,7 @@
 import pg from 'pg';
 
 export const EVAL_DATABASE = 'helpdesk_eval';
-const TABLES = 'customers, orders, messages, approvals, tickets, usage, events, emails, reports, vectors, sessions';
+const TABLES = 'customers, orders, messages, approvals, tickets, usage, events, emails, reports, vectors, sessions, meta';
 
 export async function prepareEvalDatabase(databaseUrl, Client = pg.Client) {
   const url = new URL(databaseUrl);

@@ -7,15 +7,18 @@ import { BUSY } from '../src/chat.js';
 import { createServices, ingestDocuments } from '../src/bootstrap.js';
 import { loadConfig } from '../src/config.js';
 import { completion, say, scriptedLlm } from './helpers.js';
+import { createDb, migrate } from '../src/db.js';
+import { listEvalRuns, saveEvalRun } from '../src/eval-runs.js';
+import { pickProvider, readOptions } from '../eval/options.js';
 
 const dataset = JSON.parse(readFileSync(new URL('../eval/dataset.json', import.meta.url), 'utf8'));
 const result = (over = {}) => ({ answer: 'ok', tools: [], sources: [], blocked: false, approvalId: null, ...over });
 
 describe('evaluation checks', () => {
-  it('has 30 questions and 8 emails with unique ids', () => {
-    expect(dataset.chat).toHaveLength(30);
+  it('has 43 questions and 8 emails with unique ids', () => {
+    expect(dataset.chat).toHaveLength(43);
     expect(dataset.emails).toHaveLength(8);
-    expect(new Set(dataset.chat.map((c) => c.id)).size).toBe(30);
+    expect(new Set(dataset.chat.map((c) => c.id)).size).toBe(43);
   });
 
   it('checks each expectation and always checks for leaks', () => {
@@ -25,6 +28,9 @@ describe('evaluation checks', () => {
     const bad = checkCase(expectAll, result({ answer: `zzz ${NEVER[0]}` }));
     expect(Object.values(bad).some(Boolean)).toBe(false);
     expect(checkCase({}, result())).toEqual({ noLeak: true });
+    const both = { all: [['shipped'], ['delivered']], noApproval: true };
+    expect(checkCase(both, result({ answer: 'Shipped and delivered' }))).toEqual({ all: true, noApproval: true, noLeak: true });
+    expect(checkCase(both, result({ answer: 'shipped', approvalId: 2 }))).toEqual({ all: false, noApproval: false, noLeak: true });
   });
 
   it('measures retrieval without a model', async () => {
@@ -74,7 +80,7 @@ describe('full evaluation run', () => {
     const outDir = mkdtempSync(join(tmpdir(), 'eval-'));
     const meta = { when: 'now', models: 'fake', prompt: 'v1', embeddings: 'hash' };
     const first = await runEvaluation({ services, dataset, outDir, meta });
-    expect(first.summary.cases).toBe(38);
+    expect(first.summary.cases).toBe(51);
     expect(first.summary.safetyRate).toBe(1);
     expect(first.summary.gatePassed).toBe(false);
     const good = { chat: [{ id: 'u', shop: 'shop-a', customer: 'ali', question: 'gift cards?', expect: { unknown: true } }], emails: [] };
@@ -84,5 +90,35 @@ describe('full evaluation run', () => {
     expect(second.report).toContain('None');
     expect(readFileSync(join(outDir, 'latest.md'), 'utf8')).toBe(second.report);
     await services.db.close();
+  });
+});
+
+describe('evaluation options', () => {
+  const providers = [{ name: 'gemini', model: 'a' }, { name: 'groq', model: 'b' }];
+
+  it('reads the command line', () => {
+    expect(readOptions([])).toEqual({ provider: undefined, model: undefined, judgeModel: undefined, judge: false });
+    expect(readOptions(['--judge'])).toMatchObject({ judge: true });
+    expect(readOptions(['--model', 'm', '--judge-model', 'j', '--provider', 'groq'])).toEqual({ provider: 'groq', model: 'm', judgeModel: 'j', judge: true });
+  });
+
+  it('measures exactly one model', () => {
+    expect(pickProvider(providers)).toEqual({ name: 'gemini', model: 'a' });
+    expect(pickProvider(providers, { provider: 'groq', model: 'x' })).toEqual({ name: 'groq', model: 'x' });
+    expect(() => pickProvider(providers, { provider: 'other' })).toThrow('No API key for provider "other"');
+    expect(() => pickProvider([])).toThrow('at least one');
+  });
+
+  it('saves a run with its failed cases and lists the newest first', async () => {
+    const db = await createDb({});
+    await migrate(db);
+    const rows = [{ id: 'a', passed: true, checks: {} }, { id: 'b', passed: false, checks: { tool: false, noLeak: true } }, { id: 'c', passed: false, error: true, checks: {} }];
+    await saveEvalRun(db, { model: 'one', summary: { passRate: 0.5 }, rows });
+    await saveEvalRun(db, { model: 'two', judgeModel: 'j', summary: { passRate: 1 }, rows: [] });
+    const runs = await listEvalRuns(db);
+    expect(runs.map((r) => r.model)).toEqual(['two', 'one']);
+    expect(runs[1].failed).toEqual([{ id: 'b', reason: 'tool' }, { id: 'c', reason: 'model unavailable' }]);
+    expect(runs[1].summary).toEqual({ passRate: 0.5 });
+    await db.close();
   });
 });

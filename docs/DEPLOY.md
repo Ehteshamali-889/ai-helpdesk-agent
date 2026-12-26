@@ -14,7 +14,7 @@ Neon stores both the data and the document vectors (pgvector).
 4. Publish, then check that `/health` returns `{"ok":true}`.
 5. Add the public URL to **Authorised JavaScript origins** of your Google client, or sign-in will fail.
 
-There is no scheduler here: process queued emails with the button on `/admin`.
+There is no scheduler here: process queued emails with the button on `/admin/inbox`.
 
 ## Option B: Cloud Run with the gcloud CLI
 This needs a billing account with a payment card. Usage above the free allowance costs money,
@@ -60,7 +60,7 @@ gcloud scheduler jobs create http helpdesk-report --location us-central1 --sched
 
 ### Check
 - `https://YOUR-URL/health` returns `{"ok":true}`
-- Ask a policy question, request a refund, approve it on /admin
+- Ask a policy question, request a refund, approve it on /admin/approvals
 - Logs: `gcloud run services logs read ai-helpdesk-agent --region us-central1`
 
 ### Keep the cost low
