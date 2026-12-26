@@ -255,6 +255,15 @@ describe('start-up', () => {
     spy.mockRestore();
   });
 
+  it('still starts when the documents cannot be embedded', async () => {
+    const log = { log: vi.fn(), error: vi.fn() };
+    const fetchImpl = async () => json({ error: 'API key not valid' }, 400);
+    const running = await startServer({ ...config, embeddings: 'gemini', geminiKey: 'bad', port: 0, workerIntervalMs: 0 }, { fetchImpl, log, verify });
+    expect(log.log.mock.calls[0][0]).toContain('Documents not refreshed');
+    expect((await fetch(`http://localhost:${running.server.address().port}/health`)).status).toBe(200);
+    await running.stop();
+  });
+
   it('fails clearly when the port is taken, and has sensible defaults', async () => {
     const spy = vi.spyOn(console, 'log').mockImplementation(() => {});
     const first = await startServer({ ...config, port: 0, qdrantUrl: '', workerIntervalMs: 0 });

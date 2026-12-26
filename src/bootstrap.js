@@ -54,7 +54,10 @@ export function startWorker(automation, intervalMs, log = console) {
 export async function startServer(config, { fetchImpl, log = console, verify } = {}) {
   const services = await createServices(config, { fetchImpl });
   // With Qdrant the documents are stored once by "npm run ingest"; otherwise they are (re)stored now.
-  if (!config.qdrantUrl) await ingestDocuments(services.rag);
+  // A model outage or a rejected key must not stop the whole app: start anyway and say what failed.
+  if (!config.qdrantUrl) {
+    await ingestDocuments(services.rag).catch((error) => log.log(`Documents not refreshed: ${error.message}`));
+  }
   const auth = createAuth({ db: services.db, adminEmails: config.adminEmails, verify: verify ?? googleVerifier(config.googleClientId) });
   const app = createApp({ ...services, auth, config, webDir: path('../web/out') });
   const server = app.listen(config.port);
