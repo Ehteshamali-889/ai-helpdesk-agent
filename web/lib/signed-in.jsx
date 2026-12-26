@@ -1,6 +1,7 @@
 'use client';
 import { useEffect, useRef, useState } from 'react';
 import { api } from './api.js';
+import { navigation } from './navigate.js';
 
 export function loadGoogle() {
   if (window.google?.accounts) return Promise.resolve(window.google);
@@ -37,6 +38,8 @@ export default function SignedIn({ children }) {
             const data = await api('/api/auth/google', { body: { credential, shop: shop.current } });
             setError('');
             setUser(data.user);
+            // An admin who signs in on the home page starts at the admin desk.
+            if (data.user.admin && window.location.pathname === '/') navigation.go('/admin');
           } catch (e) {
             setError(e.message);
           }
@@ -52,21 +55,38 @@ export default function SignedIn({ children }) {
     setUser(null);
   }
 
-  if (user === undefined) return <p className="muted">Loading</p>;
-  if (user) return children(user, signOut);
+  function content() {
+    if (user === undefined) return <p className="muted">Loading</p>;
+    if (user) return children(user, signOut);
+    return (
+      <div className="gate">
+        <h1>Sign in to AI Helpdesk Agent</h1>
+        <p className="muted">New here? Your account is created the first time you sign in.</p>
+        <label className="field">
+          Shop
+          <select defaultValue="shop-a" onChange={(e) => { shop.current = e.target.value; }}>
+            <option value="shop-a">Shop A</option>
+            <option value="shop-b">Shop B</option>
+          </select>
+        </label>
+        <div className="google" ref={button} />
+        {error && <p className="error">{error}</p>}
+      </div>
+    );
+  }
+
   return (
-    <div className="gate">
-      <h1>Sign in to AI Helpdesk Agent</h1>
-      <p className="muted">New here? Your account is created the first time you sign in.</p>
-      <label className="field">
-        Shop
-        <select defaultValue="shop-a" onChange={(e) => { shop.current = e.target.value; }}>
-          <option value="shop-a">Shop A</option>
-          <option value="shop-b">Shop B</option>
-        </select>
-      </label>
-      <div className="google" ref={button} />
-      {error && <p className="error">{error}</p>}
-    </div>
+    <>
+      <header className="top">
+        <span className="brand">AI Helpdesk Agent</span>
+        {user?.admin && (
+          <nav>
+            <a href="/admin">Admin desk</a>
+            <a href="/">Customer chat</a>
+          </nav>
+        )}
+      </header>
+      <main>{content()}</main>
+    </>
   );
 }

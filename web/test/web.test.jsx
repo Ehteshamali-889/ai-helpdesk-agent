@@ -4,10 +4,12 @@ import { api, streamChat } from '../lib/api.js';
 import ChatPage from '../app/page.jsx';
 import AdminPage from '../app/admin/page.jsx';
 import RootLayout, { metadata } from '../app/layout.jsx';
+import { navigation } from '../lib/navigate.js';
 import SignedIn, { loadGoogle } from '../lib/signed-in.jsx';
 
 afterEach(() => {
   cleanup();
+  vi.restoreAllMocks();
   vi.unstubAllGlobals();
   delete window.google;
   document.head.innerHTML = '';
@@ -115,6 +117,60 @@ describe('sign in', () => {
   });
 });
 
+describe('roles', () => {
+  const signInAs = (account) => {
+    fakeGoogle();
+    vi.stubGlobal('fetch', async (path) => {
+      if (path === '/api/me') return json({}, 401);
+      if (path === '/api/config') return json({ googleClientId: 'c' });
+      return json({ user: account });
+    });
+    render(<SignedIn>{(user) => <p>Hello {user.name}</p>}</SignedIn>);
+  };
+
+  it('takes an admin to the admin desk after sign-in and shows the admin links', async () => {
+    const go = vi.spyOn(navigation, 'go').mockImplementation(() => {});
+    signInAs(boss);
+    fireEvent.click(await screen.findByText('Continue with Google'));
+    await screen.findByText('Hello Boss');
+    expect(go).toHaveBeenCalledWith('/admin');
+    expect(screen.getByRole('link', { name: 'Admin desk' })).toBeTruthy();
+  });
+
+  it('keeps a customer on the chat with no admin links', async () => {
+    const go = vi.spyOn(navigation, 'go').mockImplementation(() => {});
+    signInAs(ali);
+    fireEvent.click(await screen.findByText('Continue with Google'));
+    await screen.findByText('Hello Ali');
+    expect(go).not.toHaveBeenCalled();
+    expect(screen.queryByRole('link')).toBeNull();
+  });
+
+  it('shows customers only what concerns them under an answer', async () => {
+    const replies = [sse(event({ token: 'Sent.' }), event({ done: { approvalId: 4, blocked: false } })), sse(event({ token: 'Sure.' }), event({ done: {} }))];
+    vi.stubGlobal('fetch', async (path) => {
+      if (path === '/api/me') return json({ user: ali });
+      if (path === '/api/orders') return json({ orders });
+      return replies.shift();
+    });
+    render(<ChatPage />);
+    await screen.findByText(/#106 Kettle/);
+    expect(screen.getByText('Track an order, check a policy or ask for a refund.')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Where is my order 106?' }));
+    await screen.findByText('waiting for approval #4');
+    await waitFor(() => expect(screen.getByText('Send').disabled).toBe(false));
+    fireEvent.click(screen.getByRole('button', { name: 'Where is my order 106?' }));
+    await screen.findByText('Sure.');
+    expect(document.querySelectorAll('.trace')).toHaveLength(1);
+  });
+
+  it('loads a full page when navigating', () => {
+    const assign = vi.fn();
+    navigation.go('/admin', { assign });
+    expect(assign).toHaveBeenCalledWith('/admin');
+  });
+});
+
 describe('chat page', () => {
   it('shows the signed-in customer, chats, and shows details and errors', async () => {
     const replies = [
@@ -123,7 +179,7 @@ describe('chat page', () => {
       json({ error: 'Too many requests' }, 429)
     ];
     vi.stubGlobal('fetch', async (path) => {
-      if (path === '/api/me') return json({ user: ali });
+      if (path === '/api/me') return json({ user: boss });
       if (path === '/api/orders') return json({ orders });
       return replies.shift();
     });

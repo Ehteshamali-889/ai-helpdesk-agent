@@ -75,13 +75,15 @@ function Chat({ user, signOut }) {
           {!messages.length && (
             <div className="empty">
               <h1>Ask about an order or a shop policy</h1>
-              <p className="muted">Each answer shows which model, tools and documents produced it.</p>
+              <p className="muted">
+                {user.admin ? 'Each answer shows which model, tools and documents produced it.' : 'Track an order, check a policy or ask for a refund.'}
+              </p>
             </div>
           )}
           {messages.map((m, i) => (
             <div key={i} className={`message ${m.role}`}>
               <p>{m.text || '…'}</p>
-              {m.meta && (
+              {m.meta && (user.admin || m.meta.approvalId || m.meta.blocked) && (
                 <div className="trace">
                   {m.meta.approvalId && <span className="tag wait">Needs a person</span>}
                   {m.meta.blocked && <span className="tag stop">Stopped</span>}

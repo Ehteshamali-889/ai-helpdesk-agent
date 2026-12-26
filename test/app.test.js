@@ -107,14 +107,18 @@ describe('API', () => {
 
   it('lets an admin see, block and unblock customers and add orders', async () => {
     const victim = await signIn('cara@example.com');
+    const ordersOf = async () => (await request(app).get('/api/orders').set('Cookie', victim.cookie).expect(200)).body.orders;
+    const starter = await ordersOf();
+    expect(starter.map((o) => o.status)).toEqual(['shipped', 'delivered']);
+    await signIn('cara@example.com');
+    expect(await ordersOf()).toEqual(starter);
     const add = () => admin(request(app).post('/api/customers/g-sub-cara/orders'));
     const made = await add().send({ item: 'Lamp', total: 900 }).expect(201);
-    const mine = await request(app).get('/api/orders').set('Cookie', victim.cookie).expect(200);
-    expect(mine.body.orders).toEqual([{ id: made.body.id, item: 'Lamp', total: 900, status: 'processing' }]);
+    expect(await ordersOf()).toEqual([{ id: made.body.id, item: 'Lamp', total: 900, status: 'processing' }, ...starter]);
     await add().send({ item: '', total: -1 }).expect(400);
 
     const list = await admin(request(app).get('/api/customers')).expect(200);
-    expect(list.body.customers.find((c) => c.id === 'g-sub-cara')).toMatchObject({ active: true, orders: 1, admin: false });
+    expect(list.body.customers.find((c) => c.id === 'g-sub-cara')).toMatchObject({ active: true, orders: 3, admin: false });
 
     const status = (id, active) => admin(request(app).post(`/api/customers/${id}/status`)).send({ active });
     await status('g-sub-cara', false).expect(200);
@@ -169,7 +173,9 @@ describe('API', () => {
   it('answers a chat as JSON and as a stream', async () => {
     const plain = await user(request(app).post('/api/chat')).send(question).expect(200);
     expect(plain.body.answer).toBe('Delivery takes 3 to 5 days.');
-    expect(plain.body.sources).toContain('delivery.md');
+    expect(Object.keys(plain.body)).toEqual(['answer', 'blocked', 'approvalId']);
+    const detailed = await admin(request(app).post('/api/chat')).send({ ...question, sessionId: 'a' }).expect(200);
+    expect(detailed.body.sources).toContain('delivery.md');
     const stream = await user(request(app).post('/api/chat')).set('Accept', 'text/event-stream').send({ ...question, sessionId: 'z' }).expect(200);
     expect(stream.text).toContain('data: {"token":"Delivery "}');
     expect(stream.text).toContain('"done":');

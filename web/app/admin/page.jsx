@@ -16,6 +16,7 @@ export default function AdminPage() {
         <div className="gate">
           <h1>Admins only</h1>
           <p className="muted">{user.email} is not an admin account.</p>
+          <p><a href="/">Back to chat</a></p>
           <button type="button" onClick={signOut}>Sign out</button>
         </div>
       ))}

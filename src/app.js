@@ -104,7 +104,9 @@ export function createApp({ db, auth, chat, automation, config, webDir }) {
   });
 
   app.post('/api/chat', limited, user, limitedAccount, valid(chatBody), async (req, res) => {
-    const result = await chat({ ...req.data, shop: req.user.shop, customerId: req.user.id });
+    const full = await chat({ ...req.data, shop: req.user.shop, customerId: req.user.id });
+    // Model, tools, sources and cost are internal: only admins receive them.
+    const result = req.user.admin ? full : { answer: full.answer, blocked: full.blocked, approvalId: full.approvalId };
     if (!req.accepts(['json', 'text/event-stream']).includes('event-stream')) return res.json(result);
     // The whole answer is checked by the output guard BEFORE the first word is streamed.
     res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache' });

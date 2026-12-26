@@ -79,7 +79,7 @@ No passwords are stored. A customer account is created at the first sign-in and 
 
 ## Try it
 
-Sign in, add an order for your account on `/admin`, then ask (replace 107 with your order number).
+Sign in and ask (replace 107 with one of the order numbers shown beside the chat).
 
 | Ask | What it shows |
 |---|---|
