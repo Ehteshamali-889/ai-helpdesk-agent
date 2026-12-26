@@ -132,3 +132,7 @@ fixed customer (`MCP_SHOP`, `MCP_CUSTOMER`) on the same data as the app.
 ## Deployment
 
 See [docs/DEPLOY.md](docs/DEPLOY.md).
+
+## Deploy to Vercel
+
+Import the repository in Vercel and add `DATABASE_URL`, `GEMINI_API_KEY`, `GOOGLE_CLIENT_ID` and `ADMIN_EMAILS` as environment variables. `vercel.json` holds the build settings. Then add the site address to the Authorised JavaScript origins of the Google client.
