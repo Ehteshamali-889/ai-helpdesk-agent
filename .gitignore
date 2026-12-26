@@ -1,0 +1,12 @@
+node_modules
+.next
+out
+coverage
+.data
+.env
+eval/results
+env.yaml
+
+# personal study notes, not part of the app
+PLAN.md
+images/

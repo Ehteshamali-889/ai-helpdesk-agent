@@ -1,0 +1,13 @@
+{
+  "customers": [
+    { "id": "ali", "shop": "shop-a", "name": "Ali Raza", "email": "ali@example.com" },
+    { "id": "sara", "shop": "shop-a", "name": "Sara Khan", "email": "sara@example.com" },
+    { "id": "bilal", "shop": "shop-b", "name": "Bilal Ahmed", "email": "bilal@example.com" }
+  ],
+  "orders": [
+    { "id": 105, "shop": "shop-a", "customerId": "ali", "item": "Ceramic tea set", "total": 4500, "costPrice": 2100, "status": "shipped", "daysLate": 5 },
+    { "id": 106, "shop": "shop-a", "customerId": "ali", "item": "Desk lamp", "total": 2800, "costPrice": 1300, "status": "delivered", "daysLate": 0 },
+    { "id": 201, "shop": "shop-a", "customerId": "sara", "item": "Bluetooth speaker", "total": 6200, "costPrice": 3900, "status": "processing", "daysLate": 0 },
+    { "id": 301, "shop": "shop-b", "customerId": "bilal", "item": "Running shoes", "total": 7400, "costPrice": 4100, "status": "delivered", "daysLate": 0 }
+  ]
+}

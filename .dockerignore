@@ -1,0 +1,13 @@
+node_modules
+web/node_modules
+web/.next
+web/out
+coverage
+web/coverage
+.data
+.env
+.env.*
+eval/results
+.git
+*.pem
+env.yaml

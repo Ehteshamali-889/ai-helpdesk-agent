@@ -1,0 +1,181 @@
+// The HTTP layer: validate, check keys and limits, call a service.
+import { existsSync } from 'node:fs';
+import { timingSafeEqual, createHash } from 'node:crypto';
+import express from 'express';
+import { z } from 'zod';
+import { rateLimiter } from './guards.js';
+import { decideApproval } from './tools.js';
+import { getStats } from './stats.js';
+import { SESSION_DAYS } from './auth.js';
+
+export function sameKey(given, expected) {
+  const hash = (v) => createHash('sha256').update(String(v)).digest();
+  return timingSafeEqual(hash(given), hash(expected));
+}
+
+const SHOPS = ['shop-a', 'shop-b'];
+const loginBody = z.object({ credential: z.string().min(1).max(5000), shop: z.enum(SHOPS) });
+const statusBody = z.object({ active: z.boolean() });
+const orderBody = z.object({ item: z.string().trim().min(1).max(100), total: z.number().int().positive().max(10_000_000) });
+// Who is asking comes from the signed-in session, never from the request body.
+const chatBody = z.object({
+  sessionId: z.string().min(1).max(80),
+  message: z.string().max(4000)
+});
+const emailBody = z.object({
+  messageId: z.string().min(1).max(200),
+  shop: z.enum(SHOPS),
+  sender: z.string().email(),
+  body: z.string().min(1).max(10000)
+});
+const decisionBody = z.object({ approve: z.boolean() });
+
+export function createApp({ db, auth, chat, automation, config, webDir }) {
+  const app = express();
+  app.set('trust proxy', 1); // Cloud Run sits behind one proxy
+  app.disable('x-powered-by');
+  // Google Sign-In needs the page origin, also on http://localhost.
+  app.use((req, res, next) => {
+    res.set('Referrer-Policy', 'no-referrer-when-downgrade');
+    next();
+  });
+  app.use(express.json({ limit: '50kb' }));
+
+  const allow = rateLimiter(config.ratePerMinute);
+  const limited = (req, res, next) => (allow(req.ip) ? next() : res.status(429).json({ error: 'Too many requests' }));
+
+  const valid = (schema) => (req, res, next) => {
+    const parsed = schema.safeParse(req.body);
+    if (!parsed.success) return res.status(400).json({ error: 'Invalid request', fields: parsed.error.issues.map((i) => i.path.join('.')) });
+    req.data = parsed.data;
+    next();
+  };
+
+  app.get('/health', (req, res) => res.json({ ok: true }));
+
+  const token = (req) => /(?:^|;\s*)session=([a-f0-9]+)/.exec(req.get('cookie') ?? '')?.[1];
+  const cookie = { httpOnly: true, sameSite: 'strict', secure: config.production, path: '/' };
+
+  const user = async (req, res, next) => {
+    req.user = await auth.userFor(token(req));
+    return req.user ? next() : res.status(401).json({ error: 'Please sign in' });
+  };
+  const adminOnly = [user, (req, res, next) => (req.user.admin ? next() : res.status(403).json({ error: 'Admins only' }))];
+  // A scheduler has no Google account, so /internal also accepts the ADMIN_KEY header.
+  const scheduler = (req, res, next) =>
+    config.adminKey && sameKey(req.get('x-access-key') ?? '', config.adminKey) ? next() : res.status(401).json({ error: 'Wrong or missing key' });
+
+  app.get('/api/config', (req, res) => res.json({ googleClientId: config.googleClientId }));
+
+  app.post('/api/auth/google', limited, valid(loginBody), async (req, res) => {
+    let session;
+    try {
+      session = await auth.login(req.data.credential, req.data.shop);
+    } catch (error) {
+      console.error(`Sign-in refused: ${error.message}`);
+      return res.status(401).json({ error: 'Google sign-in was not accepted' });
+    }
+    res.cookie('session', session.token, { ...cookie, maxAge: SESSION_DAYS * 86_400_000 });
+    res.json({ user: session.user });
+  });
+
+  app.post('/api/auth/logout', async (req, res) => {
+    await auth.logout(token(req));
+    res.clearCookie('session', cookie).json({ ok: true });
+  });
+
+  app.get('/api/me', user, (req, res) => res.json({ user: req.user }));
+
+  app.get('/api/orders', user, async (req, res) => {
+    const { rows } = await db.query(
+      'SELECT id, item, total, status FROM orders WHERE shop=$1 AND customer_id=$2 ORDER BY id DESC',
+      [req.user.shop, req.user.id]
+    );
+    res.json({ orders: rows });
+  });
+
+  app.post('/api/chat', limited, user, valid(chatBody), async (req, res) => {
+    const result = await chat({ ...req.data, shop: req.user.shop, customerId: req.user.id });
+    if (!req.accepts(['json', 'text/event-stream']).includes('event-stream')) return res.json(result);
+    // The whole answer is checked by the output guard BEFORE the first word is streamed.
+    res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache' });
+    for (const word of result.answer.split(/(?<=\s)/)) res.write(`data: ${JSON.stringify({ token: word })}\n\n`);
+    const { answer, ...meta } = result;
+    res.end(`data: ${JSON.stringify({ done: meta })}\n\n`);
+  });
+
+  app.get('/api/customers', adminOnly, async (req, res) => {
+    const { rows } = await db.query(
+      `SELECT c.id, c.shop, c.name, c.email, c.active, COUNT(o.id)::int AS orders
+       FROM customers c LEFT JOIN orders o ON o.shop = c.shop AND o.customer_id = c.id
+       GROUP BY c.id ORDER BY c.name`
+    );
+    res.json({ customers: rows.map((c) => ({ ...c, admin: auth.isAdmin(c.email) })) });
+  });
+
+  const findCustomer = async (id) => (await db.query('SELECT * FROM customers WHERE id=$1', [id])).rows[0];
+
+  app.post('/api/customers/:id/status', adminOnly, valid(statusBody), async (req, res) => {
+    const customer = await findCustomer(req.params.id);
+    if (!customer) return res.status(404).json({ error: 'Customer not found' });
+    if (auth.isAdmin(customer.email)) return res.status(409).json({ error: 'An admin cannot be blocked' });
+    await db.query('UPDATE customers SET active=$2 WHERE id=$1', [customer.id, req.data.active]);
+    res.json({ id: customer.id, active: req.data.active });
+  });
+
+  app.post('/api/customers/:id/orders', adminOnly, valid(orderBody), async (req, res) => {
+    const customer = await findCustomer(req.params.id);
+    if (!customer) return res.status(404).json({ error: 'Customer not found' });
+    const { rows } = await db.query(
+      `INSERT INTO orders (id, shop, customer_id, item, total, cost_price, status, days_late)
+       SELECT COALESCE(MAX(id), 100) + 1, $1, $2, $3, $4, 0, 'processing', 0 FROM orders WHERE shop=$1
+       RETURNING id`,
+      [customer.shop, customer.id, req.data.item, req.data.total]
+    );
+    res.status(201).json(rows[0]);
+  });
+
+  app.post('/api/emails', limited, adminOnly, valid(emailBody), async (req, res) => {
+    const result = await automation.ingest(req.data);
+    res.status(result.duplicate ? 200 : 202).json(result);
+  });
+
+  app.get('/api/emails', adminOnly, async (req, res) => {
+    const { rows } = await db.query('SELECT * FROM emails ORDER BY id DESC LIMIT 50');
+    res.json({ emails: rows });
+  });
+
+  app.get('/api/approvals', adminOnly, async (req, res) => {
+    const { rows } = await db.query('SELECT * FROM approvals ORDER BY id DESC LIMIT 50');
+    res.json({ approvals: rows });
+  });
+
+  const decision = (apply) => async (req, res) => {
+    const id = Number(req.params.id);
+    const done = Number.isInteger(id) ? await apply(id, req.data.approve) : null;
+    if (!done) return res.status(409).json({ error: 'Not found or already decided' });
+    res.json(done);
+  };
+  app.post('/api/approvals/:id/decision', adminOnly, valid(decisionBody), decision((id, ok) => decideApproval(db, id, ok)));
+  app.post('/api/emails/:id/decision', adminOnly, valid(decisionBody), decision((id, ok) => automation.decideEmail(id, ok)));
+
+  app.get('/api/stats', adminOnly, async (req, res) => res.json(await getStats(db)));
+
+  // The same actions for a signed-in admin.
+  app.post('/api/tick', adminOnly, async (req, res) => res.json({ processed: await automation.tick() }));
+
+  // Cloud Scheduler calls these, because Cloud Run sleeps between requests.
+  app.post('/internal/tick', scheduler, async (req, res) => res.json({ processed: await automation.tick() }));
+  app.post('/internal/report', scheduler, async (req, res) => res.json(await automation.dailyReport()));
+
+  if (webDir && existsSync(webDir)) app.use(express.static(webDir, { extensions: ['html'] }));
+
+  // Never send internal error text to the browser.
+  app.use((error, req, res, next) => {
+    const status = error.status ?? 500;
+    if (status === 500) console.error(error.message);
+    res.status(status).json({ error: status === 500 ? 'Something went wrong' : 'Invalid request' });
+  });
+
+  return app;
+}

@@ -1,0 +1,39 @@
+export async function api(path, { body, fetchImpl = fetch } = {}) {
+  const response = await fetchImpl(path, {
+    method: body ? 'POST' : 'GET',
+    headers: { 'Content-Type': 'application/json' },
+    body: body && JSON.stringify(body)
+  });
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok) throw new Error(data.error || `HTTP ${response.status}`);
+  return data;
+}
+
+// Reads the server-sent events of /api/chat: many {token} messages, then one {done}.
+export async function streamChat(body, { onToken, fetchImpl = fetch }) {
+  const response = await fetchImpl('/api/chat', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Accept: 'text/event-stream' },
+    body: JSON.stringify(body)
+  });
+  if (!response.ok) {
+    const data = await response.json().catch(() => ({}));
+    throw new Error(data.error || `HTTP ${response.status}`);
+  }
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = '';
+  let done = {};
+  for (;;) {
+    const chunk = await reader.read();
+    if (chunk.done) return done;
+    buffer += decoder.decode(chunk.value, { stream: true });
+    const events = buffer.split('\n\n');
+    buffer = events.pop();
+    for (const event of events) {
+      const data = JSON.parse(event.replace(/^data: /, ''));
+      if (data.token) onToken(data.token);
+      else done = data.done;
+    }
+  }
+}
