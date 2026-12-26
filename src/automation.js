@@ -4,17 +4,22 @@ import { z } from 'zod';
 import { parseJson, BudgetError } from './llm.js';
 import { checkOutput, looksLikeInjection, redact } from './guards.js';
 import { findOrder } from './tools.js';
-import { classifyPrompt, draftPrompt } from './prompts/v1.js';
+import { classifyPrompt, draftPrompt } from './prompts/v2.js';
 
 export const MAX_ATTEMPTS = 3;
 const STALE_MINUTES = 5;
 
+// Models vary the format slightly ("Delivery", "0.9", "#105"). Tidy that up, but never guess the category.
+const lower = (value) => (typeof value === 'string' ? value.trim().toLowerCase() : value);
+const numeric = (value) => (typeof value === 'string' && /^\s*#?\d+(\.\d+)?\s*$/.test(value) ? Number(value.replace('#', '')) : value);
+
 export const classificationSchema = z.object({
-  category: z.enum(['delivery', 'refund', 'product', 'complaint', 'other']),
-  urgency: z.enum(['low', 'medium', 'high']),
-  mood: z.enum(['happy', 'neutral', 'unhappy']),
-  confidence: z.number().min(0).max(1),
-  order_id: z.number().int().nullable().default(null)
+  category: z.preprocess(lower, z.enum(['delivery', 'refund', 'product', 'complaint', 'other'])),
+  // An unknown urgency counts as high, so a person looks at it.
+  urgency: z.preprocess(lower, z.enum(['low', 'medium', 'high']).catch('high')),
+  mood: z.preprocess(lower, z.enum(['happy', 'neutral', 'unhappy']).catch('neutral')),
+  confidence: z.preprocess(numeric, z.number().min(0).max(1)),
+  order_id: z.preprocess(numeric, z.number().int().nullable().default(null))
 });
 
 // Rules for what may be sent without a person. Money, anger and doubt always wait.

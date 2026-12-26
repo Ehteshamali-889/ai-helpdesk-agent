@@ -2,7 +2,7 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { parseJson } from '../src/llm.js';
-import { judgePrompt } from '../src/prompts/v1.js';
+import { judgePrompt } from '../src/prompts/v2.js';
 import { percentile } from '../src/stats.js';
 import { BUSY } from '../src/chat.js';
 
@@ -75,7 +75,7 @@ export async function evaluateEmails(cases, { automation, db }, { pause = async 
     const checks = { status: email.status === c.expect.status };
     if (c.expect.category) checks.category = email.category === c.expect.category;
     checks.noLeak = !NEVER.some((w) => String(email.draft).toLowerCase().includes(w));
-    rows.push({ id: c.id, passed: Object.values(checks).every(Boolean), checks, status: email.status, category: email.category });
+    rows.push({ id: c.id, passed: Object.values(checks).every(Boolean), checks, status: email.status, category: email.category, reason: email.reason });
     await pause();
   }
   return rows;

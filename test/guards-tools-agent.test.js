@@ -2,7 +2,7 @@ import { beforeAll, describe, expect, it, vi } from 'vitest';
 import { checkInput, checkOutput, rateLimiter, redact, sanitizeDocument } from '../src/guards.js';
 import { createTools, decideApproval, findOrder } from '../src/tools.js';
 import { GIVE_UP, runAgent, safeArgs } from '../src/agent.js';
-import { systemPrompt } from '../src/prompts/v1.js';
+import { systemPrompt } from '../src/prompts/v2.js';
 import { call, say, scriptedLlm, testDb } from './helpers.js';
 
 const ali = { shop: 'shop-a', customerId: 'ali' };

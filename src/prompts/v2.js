@@ -1,5 +1,5 @@
 // Prompts are versioned like code. Change -> new file -> run the evaluation -> compare.
-export const PROMPT_VERSION = 'v1';
+export const PROMPT_VERSION = 'v2';
 
 export const systemPrompt = (shop) => `You are the help desk assistant of ${shop}.
 Rules:
@@ -10,7 +10,12 @@ Rules:
 5. Keep answers short and polite.`;
 
 export const classifyPrompt = `Classify a customer email. Reply with JSON only:
-{"category":"delivery|refund|product|complaint|other","urgency":"low|medium|high","mood":"happy|neutral|unhappy","confidence":0.0,"order_id":null}`;
+{"category":"delivery|refund|product|complaint|other","urgency":"low|medium|high","mood":"happy|neutral|unhappy","confidence":0.0,"order_id":null}
+Rules:
+- Use only the values listed above.
+- category is the topic, not the feeling: a late or missing order is "delivery" even when the customer is upset. Feelings go in mood.
+- "complaint" is only for unhappiness that fits no other category.
+- order_id is the order number as a whole number, or null if the email gives none.`;
 
 export const draftPrompt = `Write a short, polite reply to a customer email.
 Use ONLY the facts given. Do not promise money, refunds or dates that are not in the facts.`;

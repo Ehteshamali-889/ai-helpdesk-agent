@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs';
 import { loadConfig, requireDatabases } from '../src/config.js';
 import { prepareEvalDatabase } from '../src/eval-db.js';
 import { createServices, ingestDocuments, path } from '../src/bootstrap.js';
-import { PROMPT_VERSION } from '../src/prompts/v1.js';
+import { PROMPT_VERSION } from '../src/prompts/v2.js';
 import { runEvaluation } from './evaluate.js';
 
 const config = requireDatabases(loadConfig());
@@ -15,15 +15,23 @@ const services = await createServices({
   databaseUrl: await prepareEvalDatabase(config.databaseUrl),
   qdrantCollection: `${config.qdrantCollection}_eval`
 });
+console.log('Preparing documents and checking retrieval, then running each case...');
 await ingestDocuments(services.rag);
 const delay = Number(process.env.EVAL_DELAY_MS ?? 5000);
+const dataset = JSON.parse(readFileSync(path('../eval/dataset.json'), 'utf8'));
+const total = dataset.chat.length + dataset.emails.length;
+let done = 0;
 const { summary, report } = await runEvaluation({
   services,
-  dataset: JSON.parse(readFileSync(path('../eval/dataset.json'), 'utf8')),
+  dataset,
   outDir: path('../eval/results'),
   meta: { when: new Date().toISOString(), models: config.providers.map((p) => p.model).join(', '), prompt: PROMPT_VERSION, embeddings: config.embeddings },
   judge: process.env.EVAL_JUDGE === '1',
-  pause: () => new Promise((resolve) => setTimeout(resolve, delay))
+  // Called after every case: show progress, then wait so free tier limits are not hit.
+  pause: () => {
+    console.log(`Case ${++done}/${total} done`);
+    return new Promise((resolve) => setTimeout(resolve, delay));
+  }
 });
 console.log(report);
 await services.db.close();

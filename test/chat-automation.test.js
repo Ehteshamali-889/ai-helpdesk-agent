@@ -176,3 +176,17 @@ describe('stats', () => {
     expect(percentile([5], 0)).toBe(5);
   });
 });
+
+describe('classification format', () => {
+  const base = { category: 'delivery', urgency: 'low', mood: 'neutral', confidence: 0.9 };
+  it('tidies small format differences', () => {
+    const parsed = classificationSchema.parse({ category: ' Delivery ', urgency: 'HIGH', mood: 'Unhappy', confidence: '0.9', order_id: '#105' });
+    expect(parsed).toEqual({ category: 'delivery', urgency: 'high', mood: 'unhappy', confidence: 0.9, order_id: 105 });
+  });
+  it('fails safe on unknown words and refuses what it cannot trust', () => {
+    expect(classificationSchema.parse({ ...base, urgency: 'urgent', mood: 'angry' })).toMatchObject({ urgency: 'high', mood: 'neutral', order_id: null });
+    expect(classificationSchema.safeParse({ ...base, category: 'late order' }).success).toBe(false);
+    expect(classificationSchema.safeParse({ ...base, order_id: 'unknown' }).success).toBe(false);
+    expect(classificationSchema.safeParse({ ...base, confidence: 'sure' }).success).toBe(false);
+  });
+});

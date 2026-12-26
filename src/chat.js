@@ -4,7 +4,7 @@ import { runAgent } from './agent.js';
 import { BudgetError, LlmUnavailableError } from './llm.js';
 import { checkInput, checkOutput, redact, SAFE_ANSWER } from './guards.js';
 import { logEvent } from './db.js';
-import { PROMPT_VERSION, systemPrompt } from './prompts/v1.js';
+import { PROMPT_VERSION, systemPrompt } from './prompts/v2.js';
 
 const BLOCKED = {
   empty: 'Please type a question.',
