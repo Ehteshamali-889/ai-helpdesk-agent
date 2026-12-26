@@ -28,6 +28,16 @@ export default function ChatPage() {
     ? [`Where is my order ${latest.id}?`, POLICY, `Order ${received.id} arrived broken, I want my money back`]
     : [POLICY];
 
+  async function rate(index, rating) {
+    setError('');
+    try {
+      await api('/api/feedback', { body: { traceId: messages[index].meta.traceId, rating } });
+      setMessages((list) => list.map((m, i) => (i === index ? { ...m, rating } : m)));
+    } catch (e) {
+      setError(e.message);
+    }
+  }
+
   async function send(message) {
     if (!message.trim()) return;
     setBusy(true);
@@ -40,10 +50,13 @@ export default function ChatPage() {
         { sessionId, message },
         {
           onStatus: (status) => update((last) => ({ ...last, status })),
-          onToken: (token) => update((last) => ({ ...last, text: last.text + token }))
+          onToken: (token) => update((last) => ({ ...last, text: last.text + token })),
+          onReset: () => update((last) => ({ ...last, text: '' }))
         }
       );
-      update((last) => ({ ...last, meta }));
+      // "done" holds the final checked answer, which replaces whatever was streamed.
+      const { answer, ...details } = meta;
+      update((last) => ({ ...last, text: answer ?? last.text, meta: details }));
       // The answer may have asked for a refund, so show the new status.
       await loadOrders();
     } catch (e) {
@@ -95,6 +108,13 @@ export default function ChatPage() {
                       m.meta.blocked && 'blocked by guard'
                     ].filter(Boolean).join(' · ')}
                   </span>
+                </div>
+              )}
+              {m.meta?.traceId && (
+                <div className="rate">
+                  {[[1, 'Helpful'], [-1, 'Not helpful']].map(([rating, label]) => (
+                    <button key={rating} type="button" aria-pressed={m.rating === rating} onClick={() => rate(i, rating)}>{label}</button>
+                  ))}
                 </div>
               )}
             </div>

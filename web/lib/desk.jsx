@@ -11,7 +11,8 @@ const SOURCES = {
   stats: ['/api/stats'],
   customers: ['/api/customers', 'customers'],
   orders: ['/api/admin/orders', 'orders'],
-  tickets: ['/api/tickets', 'tickets']
+  tickets: ['/api/tickets', 'tickets'],
+  traces: ['/api/traces', 'traces']
 };
 
 export function AdminOnly({ children }) {

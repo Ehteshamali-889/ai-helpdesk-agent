@@ -53,10 +53,24 @@ export function loadConfig(env = process.env) {
     googleClientId: env.GOOGLE_CLIENT_ID || '',
     adminEmails: (env.ADMIN_EMAILS || '').split(',').map((e) => e.trim().toLowerCase()).filter(Boolean),
     adminKey: env.ADMIN_KEY || '',
+    agentEngine: env.AGENT_ENGINE || 'loop',
+    modelGuard: env.MODEL_GUARD === 'true',
+    streamAnswers: env.STREAM_ANSWERS !== 'false',
+    redisUrl: env.UPSTASH_REDIS_REST_URL || '',
+    redisToken: env.UPSTASH_REDIS_REST_TOKEN || '',
+    mail: { apiKey: env.BREVO_API_KEY || '', from: env.MAIL_FROM || '', fromName: env.MAIL_FROM_NAME || 'Support' },
+    claudeSdk: {
+      baseUrl: env.CLAUDE_SDK_BASE_URL || 'https://openrouter.ai/api',
+      token: env.CLAUDE_SDK_TOKEN || env.OPENROUTER_API_KEY || '',
+      model: env.CLAUDE_SDK_MODEL || 'openrouter/free'
+    },
     ratePerMinute: num(env.RATE_PER_MINUTE, 20),
     workerIntervalMs: num(env.WORKER_INTERVAL_MS, production ? 0 : 3000)
   };
 
+  if (!['loop', 'langgraph', 'claude-sdk'].includes(config.agentEngine)) {
+    throw new Error('AGENT_ENGINE must be loop, langgraph or claude-sdk');
+  }
   if (production && !config.databaseUrl) {
     throw new Error('DATABASE_URL is required in production (Cloud Run has no permanent disk)');
   }

@@ -17,11 +17,15 @@ independent penetration test.
 | A10 Exceptional conditions | Internal errors are hidden, outside calls have timeouts, dropped database connections are handled. |
 
 For the model: prompt injection filters on input, documents and email, output checks, and tools that enforce
-ownership in code.
+ownership in code. An optional second model screens messages. The Claude Agent SDK engine has every built-in
+tool switched off and its process receives no database address or other keys. The inbound mail route needs `ADMIN_KEY`,
+and a reply only ever goes to the registered address of the sender.
 
 ## Known limits
 - No automatic alerting: someone has to read the admin dashboard and the server logs.
-- Rate limits are kept in memory, per server instance.
+- Without Redis, rate limits are kept in memory, per server instance.
+- Traces keep each question (with private numbers and addresses redacted) and answer; they are not deleted automatically.
+- If the guard model is unavailable, messages are checked by patterns only.
 - One admin level for all shops; admins have no second factor beyond their Google account.
 - Pattern filters catch simple prompt injections only.
 - The Google Sign-In script is loaded from Google and cannot be pinned to a hash.

@@ -11,7 +11,7 @@ export function safeArgs(text) {
   }
 }
 
-export async function runAgent({ llm, tools, ctx, system, history = [], userText, maxSteps = MAX_STEPS, onStep }) {
+export async function runAgent({ llm, tools, ctx, system, history = [], userText, maxSteps = MAX_STEPS, onStep, onText }) {
   const messages = [{ role: 'system', content: system }, ...history, { role: 'user', content: userText }];
   const used = [];
   const sources = new Set();
@@ -19,7 +19,7 @@ export async function runAgent({ llm, tools, ctx, system, history = [], userText
 
   while (stats.steps < maxSteps) {
     stats.steps += 1;
-    const reply = await llm.chat({ messages, tools: tools.definitions });
+    const reply = await llm.chat({ messages, tools: tools.definitions, onText });
     stats.provider = reply.provider;
     stats.model = reply.model;
     stats.tokens += reply.promptTokens + reply.completionTokens;

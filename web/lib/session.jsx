@@ -16,7 +16,7 @@ const ADMIN = [
     ['/admin', 'Overview', 'grid'], ['/admin/approvals', 'Refunds', 'refund'], ['/admin/orders', 'Orders', 'box'],
     ['/admin/customers', 'Customers', 'users'], ['/admin/inbox', 'Inbox', 'mail'], ['/admin/tickets', 'Tickets', 'ticket']
   ]],
-  ['AI', [['/quality', 'Quality', 'check'], ['/admin/usage', 'Cost and speed', 'gauge']]]
+  ['AI', [['/quality', 'Quality', 'check'], ['/admin/usage', 'Cost and speed', 'gauge'], ['/admin/traces', 'Traces', 'chat']]]
 ];
 const clean = (path) => String(path).replace(/(?<=.)\/$/, '');
 

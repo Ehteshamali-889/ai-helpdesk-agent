@@ -135,3 +135,11 @@ td button, td select { padding: 4px 10px; }
   .chat { height: 70vh; }
   .message { max-width: 92%; }
 }
+
+/* Feedback buttons and traces */
+.rate { display: flex; gap: 6px; margin-top: 4px; }
+.rate button { padding: 2px 10px; font-size: 12px; color: var(--muted); }
+.rate button[aria-pressed='true'] { background: var(--accent-soft); border-color: var(--accent); color: var(--accent); }
+.steps { margin: 6px 0 0; padding-left: 18px; font-size: 12px; color: var(--muted); }
+.steps code { overflow-wrap: anywhere; }
+summary { cursor: pointer; }

@@ -1,0 +1,17 @@
+# Processes queued emails for a serverless deployment. Add the repository secrets APP_URL and ADMIN_KEY.
+name: Email worker
+on:
+  schedule:
+    - cron: '*/15 * * * *'
+  workflow_dispatch:
+permissions: {}
+jobs:
+  tick:
+    runs-on: ubuntu-latest
+    env:
+      APP_URL: ${{ secrets.APP_URL }}
+      ADMIN_KEY: ${{ secrets.ADMIN_KEY }}
+    steps:
+      - name: Process queued emails
+        if: env.APP_URL != '' && env.ADMIN_KEY != ''
+        run: curl --fail --silent --show-error -X POST -H "x-access-key: $ADMIN_KEY" "$APP_URL/internal/tick"

@@ -19,6 +19,11 @@ looks up orders with tools, holds refunds until a person approves them and triag
 - **Guardrails**: prompt injection and data leak checks, rate limits, security headers.
 - **MCP server** exposing the same tools to MCP clients.
 - **Store and order tracking**: customers place orders, admins move them to shipped and delivered.
+- **Three agent engines** over the same tools: a plain loop, LangGraph and the Claude Agent SDK.
+- **Checked streaming**: the answer appears sentence by sentence, each one checked before it is shown.
+- **Traces and feedback**: every question keeps its steps, time and cost; unhelpful answers become test cases.
+- **Optional model guard** that screens messages the patterns miss, including other languages.
+- **Real email** through Brevo's API and inbound webhook, and **shared limits and cache** with Upstash Redis.
 - **Evaluation suite** with a release gate and an **AI quality** page that compares models.
 - **Tests** that need no network or API key.
 
@@ -78,6 +83,12 @@ No passwords are stored. A customer account is created at the first sign-in and 
 | `ADMIN_KEY` | no | Lets a scheduler call `/internal/tick` and `/internal/report` |
 | `QDRANT_URL`, `QDRANT_API_KEY` | no | Use Qdrant instead of pgvector (then run `npm run ingest`) |
 | `RATE_PER_MINUTE`, `DAILY_TOKEN_LIMIT` | no | Limits |
+| `AGENT_ENGINE` | no | `loop` (default), `langgraph` or `claude-sdk` |
+| `CLAUDE_SDK_BASE_URL`, `CLAUDE_SDK_TOKEN`, `CLAUDE_SDK_MODEL` | no | Gateway for `claude-sdk`; defaults to OpenRouter's free models with `OPENROUTER_API_KEY` |
+| `MODEL_GUARD` | no | `true` adds a model check for prompt injection |
+| `STREAM_ANSWERS` | no | `false` sends each answer only when complete |
+| `UPSTASH_REDIS_REST_URL`, `UPSTASH_REDIS_REST_TOKEN` | no | Shared rate limits and cache |
+| `BREVO_API_KEY`, `MAIL_FROM` | no | Send email replies |
 
 ## Try it
 
@@ -119,6 +130,23 @@ and an audit trail. The mapping to the OWASP Top 10:2025 and the known limits ar
 | `web/` | Next.js chat and admin pages |
 | `test/`, `eval/` | tests and evaluation |
 
+## Agent engines
+
+All three use the same tools, identity rules and approval step.
+
+- `loop`: the default, a few lines of code with a step limit.
+- `langgraph`: the same flow as a LangGraph state machine.
+- `claude-sdk`: the Claude Agent SDK with its built-in tools switched off. It talks to any Anthropic-compatible
+  service; by default OpenRouter's free models, which have a low daily request limit. The SDK starts its own
+  program, so use it on a normal server or your PC, not on Vercel. Answers are not streamed with this engine.
+
+## Email
+
+Without `BREVO_API_KEY` and `MAIL_FROM` a reply is only recorded. To receive mail, point a Brevo inbound webhook at
+`/internal/inbound?shop=shop-a` with the header `x-access-key: <ADMIN_KEY>` (inbound parsing needs your own domain).
+On a serverless host, `.github/workflows/worker.yml` processes the queue every 15 minutes once the repository
+secrets `APP_URL` and `ADMIN_KEY` exist.
+
 ## MCP
 
 Command `node`, args `--env-file-if-exists=.env src/mcp-stdio.js`, run from this folder. It acts as one
@@ -127,8 +155,10 @@ fixed customer (`MCP_SHOP`, `MCP_CUSTOMER`) on the same data as the app.
 ## Current limitations
 
 - One account belongs to one shop, and there is one admin level for all shops.
-- "Sending" an email only changes its status; no mail server is connected.
-- Rate limits and the answer cache are in memory, per server instance.
+- Email replies are only sent when a mail service is configured.
+- Without Redis, rate limits and the answer cache are in memory, per server instance.
+- The approval pause is a database record, not a LangGraph checkpoint.
+- A streamed sentence is checked before it is shown, but cannot be recalled if a later one fails (the screen is then cleared).
 - The email queue is a PostgreSQL table, chosen so that no extra always-on service is needed.
 
 ## Deployment

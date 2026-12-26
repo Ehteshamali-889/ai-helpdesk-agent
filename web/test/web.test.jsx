@@ -11,6 +11,7 @@ import CustomersPage from '../app/admin/customers/page.jsx';
 import InboxPage from '../app/admin/inbox/page.jsx';
 import TicketsPage from '../app/admin/tickets/page.jsx';
 import UsagePage from '../app/admin/usage/page.jsx';
+import TracesPage from '../app/admin/traces/page.jsx';
 import StorePage from '../app/store/page.jsx';
 import QualityPage from '../app/quality/page.jsx';
 import RootLayout, { metadata } from '../app/layout.jsx';
@@ -477,5 +478,44 @@ describe('layout', () => {
     const tree = RootLayout({ children: 'page' });
     expect(tree.type).toBe('html');
     expect(metadata.title).toBe('AI Helpdesk Agent');
+  });
+});
+
+describe('feedback, streaming restarts and traces', () => {
+  it('restarts streamed text, shows the final answer and saves a rating', async () => {
+    const calls = [];
+    let refuse = true;
+    vi.stubGlobal('fetch', async (path, init) => {
+      if (path === '/api/me') return json({ user: ali });
+      if (path === '/api/orders') return json({ orders });
+      if (path === '/api/feedback') {
+        calls.push(JSON.parse(init.body));
+        if (refuse) { refuse = false; return json({ error: 'Answer not found' }, 404); }
+        return json({ ok: true });
+      }
+      return sse(event({ token: 'Old draft.' }), event({ reset: true }), event({ token: 'New ' }), event({ done: { answer: 'New answer.', traceId: 7 } }));
+    });
+    render(<Session><ChatPage /></Session>);
+    fireEvent.change(await screen.findByLabelText('Message'), { target: { value: 'hi' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Send' }));
+    await screen.findByText('New answer.');
+    expect(screen.queryByText('Old draft.')).toBeNull();
+    const bad = screen.getByRole('button', { name: 'Not helpful' });
+    fireEvent.click(bad);
+    await screen.findByText('Answer not found');
+    fireEvent.click(bad);
+    await waitFor(() => expect(bad.getAttribute('aria-pressed')).toBe('true'));
+    expect(calls).toEqual([{ traceId: 7, rating: -1 }, { traceId: 7, rating: -1 }]);
+  });
+
+  it('lists traces with their steps', async () => {
+    const trace = (id, extra) => ({ id, question: 'How long?', answer: 'Three days.', engine: 'loop', ms: 1500, tokens: 20, cost: 0.001, feedback: null, steps: [{ type: 'output_guard', ms: 1, passed: true }, { type: 'cache_hit', ms: 0 }], ...extra });
+    vi.stubGlobal('fetch', async (path) => (path === '/api/me' ? json({ user: boss }) : json({ traces: [trace(1), trace(2, { question: '', feedback: -1 })] })));
+    render(<Session><TracesPage /></Session>);
+    await screen.findByText('(empty)');
+    expect(screen.getByText('Not helpful')).toBeTruthy();
+    expect(screen.getByText('Not rated')).toBeTruthy();
+    expect(screen.getAllByText('{"passed":true}')).toHaveLength(2);
+    expect(screen.getByText('Download test cases').getAttribute('href')).toBe('/api/feedback/cases');
   });
 });

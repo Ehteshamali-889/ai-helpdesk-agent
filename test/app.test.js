@@ -8,6 +8,7 @@ import { createAuth, googleVerifier } from '../src/auth.js';
 import { inlineScriptHashes } from '../src/security.js';
 import { createServices, ingestDocuments, prepareData, setUpOnce, startServer, startWorker } from '../src/bootstrap.js';
 import { MAX_ORDERS_PER_CUSTOMER } from '../src/orders.js';
+import { createShared } from '../src/shared.js';
 import { loadConfig } from '../src/config.js';
 import { createMcpServer } from '../src/mcp-server.js';
 import { Client, InMemoryTransport } from '@modelcontextprotocol/client';
@@ -203,7 +204,7 @@ describe('API', () => {
   });
 
   it('limits one account even when its IP address changes', async () => {
-    const small = createApp({ ...services, auth, config: { ...config, ratePerMinute: 1 } });
+    const small = createApp({ ...services, shared: createShared(), auth, config: { ...config, ratePerMinute: 1 } });
     const from = (ip) => user(request(small).post('/api/chat')).set('X-Forwarded-For', ip).send({ ...question, sessionId: ip });
     await from('1.1.1.1').expect(200);
     await from('2.2.2.2').expect(429);
@@ -212,11 +213,10 @@ describe('API', () => {
   it('answers a chat as JSON and as a stream', async () => {
     const plain = await user(request(app).post('/api/chat')).send(question).expect(200);
     expect(plain.body.answer).toBe('Delivery takes 3 to 5 days.');
-    expect(Object.keys(plain.body)).toEqual(['answer', 'blocked', 'approvalId']);
+    expect(Object.keys(plain.body)).toEqual(['answer', 'blocked', 'approvalId', 'traceId']);
     const detailed = await admin(request(app).post('/api/chat')).send({ ...question, sessionId: 'a' }).expect(200);
     expect(detailed.body.sources).toContain('delivery.md');
     const stream = await user(request(app).post('/api/chat')).set('Accept', 'text/event-stream').send({ ...question, sessionId: 'z' }).expect(200);
-    expect(stream.text).toContain('data: {"token":"Delivery "}');
     expect(stream.text).toContain('"done":');
     const live = await user(request(app).post('/api/chat')).set('Accept', 'text/event-stream').send({ sessionId: 'live', message: 'Delivery time for Lahore?' }).expect(200);
     expect(live.text).toContain('data: {"status":"Reading shop policies"}');
@@ -274,7 +274,7 @@ describe('API', () => {
   });
 
   it('limits how fast one caller can ask', async () => {
-    const small = createApp({ ...services, auth, config: { ...config, ratePerMinute: 1 } });
+    const small = createApp({ ...services, shared: createShared(), auth, config: { ...config, ratePerMinute: 1 } });
     await user(request(small).post('/api/chat')).send(question).expect(200);
     await user(request(small).post('/api/chat')).send(question).expect(429);
   });

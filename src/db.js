@@ -43,6 +43,10 @@ CREATE TABLE IF NOT EXISTS meta (key text PRIMARY KEY, value text NOT NULL);
 CREATE TABLE IF NOT EXISTS eval_runs (
   id serial PRIMARY KEY, model text NOT NULL, judge_model text, summary jsonb NOT NULL, failed jsonb NOT NULL,
   created timestamptz NOT NULL DEFAULT now());
+CREATE TABLE IF NOT EXISTS traces (
+  id serial PRIMARY KEY, shop text NOT NULL, customer_id text NOT NULL, question text NOT NULL,
+  answer text NOT NULL, engine text NOT NULL, model text, tokens int NOT NULL, cost double precision NOT NULL,
+  ms int NOT NULL, steps jsonb NOT NULL, feedback int, created timestamptz NOT NULL DEFAULT now());
 CREATE TABLE IF NOT EXISTS reports (
   day date PRIMARY KEY, body text NOT NULL);
 `;

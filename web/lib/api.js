@@ -9,8 +9,9 @@ export async function api(path, { body, fetchImpl = fetch } = {}) {
   return data;
 }
 
-// Reads the server-sent events of /api/chat: {status} while working, many {token}, then one {done}.
-export async function streamChat(body, { onToken, onStatus, fetchImpl = fetch }) {
+// Reads the server-sent events of /api/chat: {status} while working, {token} per checked sentence,
+// {reset} to start the text again, then one {done} with the final answer.
+export async function streamChat(body, { onToken, onStatus, onReset, fetchImpl = fetch }) {
   const response = await fetchImpl('/api/chat', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', Accept: 'text/event-stream' },
@@ -34,6 +35,7 @@ export async function streamChat(body, { onToken, onStatus, fetchImpl = fetch })
       const data = JSON.parse(event.replace(/^data: /, ''));
       if (data.error) throw new Error(data.error);
       if (data.status) onStatus?.(data.status);
+      else if (data.reset) onReset();
       else if (data.token) onToken(data.token);
       else done = data.done;
     }

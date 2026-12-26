@@ -11,6 +11,12 @@ import { createTools } from './tools.js';
 import { createChat } from './chat.js';
 import { createAutomation } from './automation.js';
 import { createApp } from './app.js';
+import { createEngine } from './engines/index.js';
+import { createShared } from './shared.js';
+import { createMailer } from './mail.js';
+import { createModelGuard } from './guards.js';
+import { parseJson } from './llm.js';
+import { logEvent } from './db.js';
 import { createAuth, googleVerifier } from './auth.js';
 
 export const path = (relative) => fileURLToPath(new URL(relative, import.meta.url));
@@ -28,10 +34,14 @@ export async function createServices(config, { fetchImpl = fetch, sleep, deferSe
   const store = createStore(config, db, fetchImpl);
   const rag = createRag({ embedder, store, minScore: config.ragMinScore });
   const tools = createTools({ db, rag });
-  const chat = createChat({ db, llm, tools });
-  const automation = createAutomation({ db, llm, rag });
+  const shared = createShared({ url: config.redisUrl, token: config.redisToken, fetchImpl });
+  const guard = config.modelGuard
+    ? createModelGuard({ llm, parseJson, onUnavailable: (reason) => logEvent(db, 'guard_unavailable', reason.slice(0, 200)) })
+    : undefined;
+  const chat = createChat({ db, llm, tools, engine: createEngine(config), guard, shared });
+  const automation = createAutomation({ db, llm, rag, guard, mailer: createMailer({ ...config.mail, fetchImpl }) });
   if (!deferSetup) await seed(db, sampleData());
-  return { db, llm, rag, tools, chat, automation, vectorStore: store.name };
+  return { db, llm, rag, tools, chat, automation, shared, vectorStore: store.name };
 }
 
 export const ingestDocuments = (rag) => rag.ingest(loadDocuments(path('../data')));

@@ -32,7 +32,9 @@ export function decide({ classification, hasFacts, safe }) {
   return null;
 }
 
-export function createAutomation({ db, llm, rag, retrySeconds = 30 }) {
+export function createAutomation({ db, llm, rag, retrySeconds = 30, mailer = null, guard }) {
+  const deliver = (email, draft) => mailer?.({ to: email.sender, subject: 'Re: your message to our support team', text: draft });
+
   async function ingest({ messageId, shop, sender, body }) {
     const { rows } = await db.query(
       `INSERT INTO emails (message_id, shop, sender, body) VALUES ($1,$2,$3,$4)
@@ -86,6 +88,7 @@ export function createAutomation({ db, llm, rag, retrySeconds = 30 }) {
     if (!customer) return held('unknown sender');
 
     const body = redact(email.body);
+    if (guard && (await guard(body))) return held('possible prompt injection');
     const classification = await classify(body);
     if (!classification) return held('could not classify');
 
@@ -103,8 +106,10 @@ export function createAutomation({ db, llm, rag, retrySeconds = 30 }) {
       ? 'order not found'
       : decide({ classification, hasFacts: Boolean(order) || policies.length > 0, safe: output.ok });
     const fields = { category: classification.category, urgency: classification.urgency, mood: classification.mood, draft: output.text };
-    // "sent" is a mock: connect a real mail service here later.
-    return reason ? held(reason, fields) : finish(email.id, { status: 'sent', ...fields });
+    if (reason) return held(reason, fields);
+    // Without a mail service configured, "sent" only records the reply.
+    await deliver(email, output.text);
+    return finish(email.id, { status: 'sent', ...fields });
   }
 
   async function processOne() {
@@ -138,7 +143,17 @@ export function createAutomation({ db, llm, rag, retrySeconds = 30 }) {
       `UPDATE emails SET status=$2 WHERE id=$1 AND status='needs_approval' AND ($2 = 'rejected' OR draft IS NOT NULL) RETURNING *`,
       [id, approve ? 'sent' : 'rejected']
     );
-    return rows[0] ?? null;
+    const email = rows[0] ?? null;
+    if (email && approve) {
+      try {
+        await deliver(email, email.draft);
+      } catch (error) {
+        // Not delivered, so it goes back to the person who approved it.
+        await db.query(`UPDATE emails SET status='needs_approval', reason=$2 WHERE id=$1`, [id, error.message.slice(0, 300)]);
+        throw error;
+      }
+    }
+    return email;
   }
 
   async function dailyReport() {

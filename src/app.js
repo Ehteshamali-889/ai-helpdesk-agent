@@ -3,7 +3,9 @@ import { existsSync } from 'node:fs';
 import { timingSafeEqual, createHash } from 'node:crypto';
 import express from 'express';
 import { z } from 'zod';
-import { rateLimiter } from './guards.js';
+import { createShared } from './shared.js';
+import { inboundEmails } from './mail.js';
+import { feedbackCases, listTraces, rateTrace } from './trace.js';
 import { decideApproval } from './tools.js';
 import { getStats } from './stats.js';
 import { SESSION_DAYS } from './auth.js';
@@ -41,22 +43,24 @@ const emailBody = z.object({
   body: z.string().min(1).max(10000)
 });
 const decisionBody = z.object({ approve: z.boolean() });
+const feedbackBody = z.object({ traceId: z.number().int().positive(), rating: z.union([z.literal(1), z.literal(-1)]) });
 const buyBody = z.object({ productId: z.string().max(50) });
 const progressBody = z.object({ status: z.enum(['processing', 'shipped', 'delivered']) });
 
-export function createApp({ db, auth, chat, automation, config, webDir }) {
+export function createApp({ db, auth, chat, automation, config, webDir, shared = createShared() }) {
   const app = express();
   app.set('trust proxy', 1); // Cloud Run sits behind one proxy
   app.disable('x-powered-by');
   app.use(securityHeaders({ webDir, production: config.production }));
-  app.use(express.json({ limit: '50kb' }));
+  const smallBody = express.json({ limit: '50kb' });
+  app.use((req, res, next) => (req.path === '/internal/inbound' ? next() : smallBody(req, res, next)));
 
-  const allow = rateLimiter(config.ratePerMinute);
   const tooMany = (res) => res.status(429).json({ error: 'Too many requests' });
-  const limited = (req, res, next) => (allow(req.ip) ? next() : tooMany(res));
+  const limit = (keyOf) => async (req, res, next) =>
+    (await shared.allow(keyOf(req), config.ratePerMinute)) ? next() : tooMany(res);
+  const limited = limit((req) => `ip:${req.ip}`);
   // Also per account, so changing IP address does not let one user spend the shared model budget.
-  const allowAccount = rateLimiter(config.ratePerMinute);
-  const limitedAccount = (req, res, next) => (allowAccount(req.user.id) ? next() : tooMany(res));
+  const limitedAccount = limit((req) => `user:${req.user.id}`);
 
   const valid = (schema) => (req, res, next) => {
     const parsed = schema.safeParse(req.body);
@@ -134,10 +138,16 @@ export function createApp({ db, auth, chat, automation, config, webDir }) {
       if (!res.headersSent) res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache' });
       res.write(`data: ${JSON.stringify(data)}\n\n`);
     };
-    const onStep = streaming ? (tool) => send({ status: PROGRESS.get(tool) ?? 'Working' }) : undefined;
+    const live = streaming
+      ? {
+          onStep: (tool) => send({ status: PROGRESS.get(tool) ?? 'Working' }),
+          // STREAM_ANSWERS=false waits for the whole answer, should a provider's streaming misbehave.
+          ...(config.streamAnswers && { onToken: (token) => send({ token }), onReset: () => send({ reset: true }) })
+        }
+      : {};
     let full;
     try {
-      full = await chat({ ...req.data, shop: req.user.shop, customerId: req.user.id }, { onStep });
+      full = await chat({ ...req.data, shop: req.user.shop, customerId: req.user.id }, live);
     } catch (error) {
       if (!res.headersSent) throw error;
       // The stream has started, so the failure has to travel inside it.
@@ -146,14 +156,21 @@ export function createApp({ db, auth, chat, automation, config, webDir }) {
       return res.end();
     }
     // Model, tools, sources and cost are internal: only admins receive them.
-    const result = req.user.admin ? full : { answer: full.answer, blocked: full.blocked, approvalId: full.approvalId };
+    const { answer, blocked, approvalId, traceId } = full;
+    const result = req.user.admin ? full : { answer, blocked, approvalId, traceId };
     if (!streaming) return res.json(result);
-    // The whole answer is checked by the output guard BEFORE its first word is streamed.
-    for (const word of result.answer.split(/(?<=\s)/)) send({ token: word });
-    const { answer, ...meta } = result;
-    send({ done: meta });
+    // Sentences were already streamed after their checks; "done" carries the final checked answer.
+    send({ done: result });
     res.end();
   });
+
+  app.post('/api/feedback', limited, user, valid(feedbackBody), async (req, res) => {
+    const saved = await rateTrace(db, { id: req.data.traceId, customerId: req.user.id, rating: req.data.rating });
+    return saved ? res.json({ ok: true }) : res.status(404).json({ error: 'Answer not found' });
+  });
+
+  app.get('/api/traces', adminOnly, async (req, res) => res.json({ traces: await listTraces(db) }));
+  app.get('/api/feedback/cases', adminOnly, async (req, res) => res.json({ cases: await feedbackCases(db) }));
 
   app.get('/api/customers', adminOnly, async (req, res) => {
     const { rows } = await db.query(
@@ -246,7 +263,16 @@ export function createApp({ db, auth, chat, automation, config, webDir }) {
   // The same actions for a signed-in admin.
   app.post('/api/tick', adminOnly, async (req, res) => res.json({ processed: await automation.tick() }));
 
-  // Cloud Scheduler calls these, because Cloud Run sleeps between requests.
+  // Incoming mail from the provider's webhook. It must send the ADMIN_KEY, like the scheduler.
+  app.post('/internal/inbound', express.json({ limit: '200kb' }), scheduler, async (req, res) => {
+    const shop = SHOPS.includes(req.query.shop) ? req.query.shop : SHOPS[0];
+    const emails = inboundEmails(req.body, shop);
+    let accepted = 0;
+    for (const email of emails) accepted += (await automation.ingest(email)).duplicate ? 0 : 1;
+    res.status(202).json({ received: emails.length, accepted });
+  });
+
+  // A scheduler calls these, because a serverless app sleeps between requests.
   app.post('/internal/tick', scheduler, async (req, res) => res.json({ processed: await automation.tick() }));
   app.post('/internal/report', scheduler, async (req, res) => res.json(await automation.dailyReport()));
 

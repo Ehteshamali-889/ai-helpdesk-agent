@@ -27,6 +27,50 @@ export function adaptMessages(messages, providerName) {
 export const costOf = (provider, promptTokens, completionTokens) =>
   (promptTokens * provider.priceIn + completionTokens * provider.priceOut) / 1_000_000;
 
+// Puts a streamed reply back together into the same shape as a normal one, passing text on as it arrives.
+export async function readStream(response, onText) {
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+  const message = { role: 'assistant', content: '' };
+  const calls = [];
+  let buffer = '';
+  let usage;
+  let model;
+  // A new reply replaces whatever an earlier attempt had started to show.
+  onText(null);
+  for (;;) {
+    const { done, value } = await reader.read();
+    buffer += done ? '\n' : decoder.decode(value, { stream: true });
+    const lines = buffer.split('\n');
+    buffer = lines.pop();
+    for (const line of lines) {
+      if (!line.startsWith('data:') || line.includes('[DONE]')) continue;
+      const data = JSON.parse(line.slice(5));
+      if (data.error) throw new Error(data.error.message ?? 'Stream error');
+      usage = data.usage ?? usage;
+      model = data.model ?? model;
+      const delta = data.choices?.[0]?.delta;
+      if (delta?.content) {
+        message.content += delta.content;
+        onText(delta.content);
+      }
+      for (const part of delta?.tool_calls ?? []) {
+        // Some providers leave out the index: a new id then means a new call, no id means "more of the last one".
+        const last = Math.max(calls.length - 1, 0);
+        const slot = part.index ?? (part.id && calls[last] && calls[last].id !== part.id ? calls.length : last);
+        const call = (calls[slot] ??= { id: '', type: 'function', function: { name: '', arguments: '' } });
+        call.id ||= part.id ?? '';
+        call.function.name ||= part.function?.name ?? '';
+        call.function.arguments += part.function?.arguments ?? '';
+        if (part.extra_content) call.extra_content = part.extra_content;
+      }
+    }
+    if (done) break;
+  }
+  if (calls.length) message.tool_calls = calls.filter(Boolean);
+  return { choices: [{ message }], usage, model };
+}
+
 export function createLlm({ providers, db, timeoutMs, dailyTokenLimit, fetchImpl = fetch, sleep, clock = Date.now }) {
   const wait = sleep ?? ((ms) => new Promise((resolve) => setTimeout(resolve, ms)));
 
@@ -55,9 +99,10 @@ export function createLlm({ providers, db, timeoutMs, dailyTokenLimit, fetchImpl
     });
   }
 
-  async function callProvider(provider, { messages, tools, temperature }) {
+  async function callProvider(provider, { messages, tools, temperature, onText }) {
     const body = { model: provider.model, messages: adaptMessages(messages, provider.name), temperature };
     if (tools?.length) body.tools = tools;
+    if (onText) Object.assign(body, { stream: true, stream_options: { include_usage: true } });
     let response = await request(provider, body);
     // A short "too many requests" wait is worth one retry; a long one means move to the next provider.
     if (response.status === 429) {
@@ -68,21 +113,22 @@ export function createLlm({ providers, db, timeoutMs, dailyTokenLimit, fetchImpl
       }
     }
     if (!response.ok) throw new Error(`HTTP ${response.status}`);
-    const data = await response.json();
+    const streamed = onText && response.headers.get('content-type')?.includes('text/event-stream');
+    const data = streamed ? await readStream(response, onText) : await response.json();
     const message = data.choices?.[0]?.message;
     if (!message || (!message.content && !message.tool_calls?.length)) throw new Error('Empty answer');
     return { message, usage: data.usage ?? {}, model: data.model ?? provider.model };
   }
 
   return {
-    async chat({ messages, tools, temperature = 0.2, purpose = 'chat' }) {
+    async chat({ messages, tools, temperature = 0.2, purpose = 'chat', onText }) {
       if (!providers.length) throw new LlmUnavailableError('No API key configured');
       if ((await tokensToday()) >= dailyTokenLimit) throw new BudgetError('Daily token limit reached');
       const failures = [];
       for (const provider of providers) {
         const started = clock();
         try {
-          const result = await callProvider(provider, { messages, tools, temperature });
+          const result = await callProvider(provider, { messages, tools, temperature, onText });
           const promptTokens = result.usage.prompt_tokens ?? 0;
           const completionTokens = result.usage.completion_tokens ?? 0;
           const ms = clock() - started;
