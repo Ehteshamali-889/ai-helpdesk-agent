@@ -18,6 +18,8 @@ describe('config', () => {
   });
 
   it('keeps providers that have a key, in fallback order, and reads overrides', () => {
+    const own = loadConfig({ GEMINI_API_KEY: 'host', HELPDESK_GEMINI_KEY: ' mine ' });
+    expect([own.geminiKey, own.providers[0].key, own.embeddings]).toEqual(['mine', 'mine', 'gemini']);
     const config = loadConfig({ OPENROUTER_API_KEY: 'o', GEMINI_API_KEY: 'g', GROQ_API_KEY: 'q', PORT: '8080', GEMINI_MODEL: 'x', RATE_PER_MINUTE: '' });
     expect(config.providers.map((p) => p.name)).toEqual(['gemini', 'groq', 'openrouter']);
     expect(config.providers[0].model).toBe('x');

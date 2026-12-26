@@ -3,11 +3,13 @@ const num = (value, fallback) => (value === undefined || value === '' ? fallback
 
 export function loadConfig(env = process.env) {
   const production = env.NODE_ENV === 'production';
+  // HELPDESK_GEMINI_KEY wins: some hosts, such as AI Studio, set GEMINI_API_KEY themselves.
+  const geminiKey = (env.HELPDESK_GEMINI_KEY || env.GEMINI_API_KEY || '').trim();
   const providers = [
     {
       name: 'gemini',
       baseURL: 'https://generativelanguage.googleapis.com/v1beta/openai',
-      key: env.GEMINI_API_KEY,
+      key: geminiKey,
       model: env.GEMINI_MODEL || 'gemini-3.5-flash-lite',
       // Paid list price per 1M tokens, used only to estimate what traffic would cost.
       priceIn: num(env.GEMINI_PRICE_IN, 0.3),
@@ -31,7 +33,7 @@ export function loadConfig(env = process.env) {
     }
   ].filter((p) => p.key);
 
-  const embeddings = env.EMBEDDINGS || (env.GEMINI_API_KEY ? 'gemini' : 'hash');
+  const embeddings = env.EMBEDDINGS || (geminiKey ? 'gemini' : 'hash');
 
   const config = {
     production,
@@ -43,7 +45,7 @@ export function loadConfig(env = process.env) {
     dailyTokenLimit: num(env.DAILY_TOKEN_LIMIT, 200000),
     embeddings,
     embeddingModel: env.EMBEDDING_MODEL || 'gemini-embedding-001',
-    geminiKey: env.GEMINI_API_KEY || '',
+    geminiKey,
     ragMinScore: num(env.RAG_MIN_SCORE, embeddings === 'gemini' ? 0.45 : 0.12),
     qdrantUrl: env.QDRANT_URL || '',
     qdrantKey: env.QDRANT_API_KEY || '',

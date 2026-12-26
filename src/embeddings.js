@@ -49,7 +49,11 @@ export function createEmbedder({ embeddings, geminiKey, embeddingModel }, fetchI
         response = await request();
       }
       // Same error type as a chat model failure, so callers answer politely or retry later.
-      if (!response.ok) throw new LlmUnavailableError(`Embedding failed: HTTP ${response.status}`);
+      if (!response.ok) {
+        // The provider's reason (bad key, region, quota) makes the log actionable.
+        const reason = (await response.text().catch(() => '')).replace(/\s+/g, ' ').slice(0, 300);
+        throw new LlmUnavailableError(`Embedding failed: HTTP ${response.status} ${reason}`);
+      }
       const data = await response.json();
       return data.data.map((item) => item.embedding);
     }

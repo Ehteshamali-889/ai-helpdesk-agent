@@ -72,7 +72,7 @@ No passwords are stored. A customer account is created at the first sign-in and 
 | `DATABASE_URL` | yes | PostgreSQL for data and vectors |
 | `GOOGLE_CLIENT_ID` | yes | Google Sign-In |
 | `ADMIN_EMAILS` | yes | Comma separated admin accounts |
-| `GEMINI_API_KEY`, `GROQ_API_KEY`, `OPENROUTER_API_KEY` | at least one | Model providers |
+| `GEMINI_API_KEY`, `GROQ_API_KEY`, `OPENROUTER_API_KEY` | at least one | Model providers (`HELPDESK_GEMINI_KEY` overrides the Gemini key) |
 | `ADMIN_KEY` | no | Lets a scheduler call `/internal/tick` and `/internal/report` |
 | `QDRANT_URL`, `QDRANT_API_KEY` | no | Use Qdrant instead of pgvector (then run `npm run ingest`) |
 | `RATE_PER_MINUTE`, `DAILY_TOKEN_LIMIT` | no | Limits |

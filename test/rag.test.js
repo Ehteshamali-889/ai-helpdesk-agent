@@ -136,6 +136,13 @@ describe('pgvector store (real PostgreSQL with the vector extension)', () => {
 });
 
 describe('an embedding service that does not answer', () => {
+  it('reports why the service refused', async () => {
+    const embedder = createEmbedder({ embeddings: 'gemini', geminiKey: 'k', embeddingModel: 'm' }, async () => new Response('{"error":\n "API key not valid"}', { status: 400 }));
+    await expect(embedder.embed(['a'])).rejects.toThrow('HTTP 400 {"error": "API key not valid"}');
+    const unreadable = createEmbedder({ embeddings: 'gemini', geminiKey: 'k', embeddingModel: 'm' }, async () => ({ ok: false, status: 500, text: async () => { throw new Error('closed'); } }));
+    await expect(unreadable.embed(['a'])).rejects.toThrow('HTTP 500');
+  });
+
   it('is reported like any other model failure', async () => {
     const embedder = createEmbedder({ embeddings: 'gemini', geminiKey: 'k', embeddingModel: 'm' }, async () => { throw new Error('timeout'); });
     await expect(embedder.embed(['a'])).rejects.toThrow('Embedding failed: no response');
