@@ -7,6 +7,8 @@ import { rateLimiter } from './guards.js';
 import { decideApproval } from './tools.js';
 import { getStats } from './stats.js';
 import { SESSION_DAYS } from './auth.js';
+import { securityHeaders } from './security.js';
+import { logEvent } from './db.js';
 
 export function sameKey(given, expected) {
   const hash = (v) => createHash('sha256').update(String(v)).digest();
@@ -34,15 +36,15 @@ export function createApp({ db, auth, chat, automation, config, webDir }) {
   const app = express();
   app.set('trust proxy', 1); // Cloud Run sits behind one proxy
   app.disable('x-powered-by');
-  // Google Sign-In needs the page origin, also on http://localhost.
-  app.use((req, res, next) => {
-    res.set('Referrer-Policy', 'no-referrer-when-downgrade');
-    next();
-  });
+  app.use(securityHeaders({ webDir, production: config.production }));
   app.use(express.json({ limit: '50kb' }));
 
   const allow = rateLimiter(config.ratePerMinute);
-  const limited = (req, res, next) => (allow(req.ip) ? next() : res.status(429).json({ error: 'Too many requests' }));
+  const tooMany = (res) => res.status(429).json({ error: 'Too many requests' });
+  const limited = (req, res, next) => (allow(req.ip) ? next() : tooMany(res));
+  // Also per account, so changing IP address does not let one user spend the shared model budget.
+  const allowAccount = rateLimiter(config.ratePerMinute);
+  const limitedAccount = (req, res, next) => (allowAccount(req.user.id) ? next() : tooMany(res));
 
   const valid = (schema) => (req, res, next) => {
     const parsed = schema.safeParse(req.body);
@@ -60,7 +62,11 @@ export function createApp({ db, auth, chat, automation, config, webDir }) {
     req.user = await auth.userFor(token(req));
     return req.user ? next() : res.status(401).json({ error: 'Please sign in' });
   };
-  const adminOnly = [user, (req, res, next) => (req.user.admin ? next() : res.status(403).json({ error: 'Admins only' }))];
+  const adminOnly = [user, async (req, res, next) => {
+    if (req.user.admin) return next();
+    await logEvent(db, 'access_denied', `${req.user.id} ${req.method} ${req.path}`);
+    res.status(403).json({ error: 'Admins only' });
+  }];
   // A scheduler has no Google account, so /internal also accepts the ADMIN_KEY header.
   const scheduler = (req, res, next) =>
     config.adminKey && sameKey(req.get('x-access-key') ?? '', config.adminKey) ? next() : res.status(401).json({ error: 'Wrong or missing key' });
@@ -72,7 +78,10 @@ export function createApp({ db, auth, chat, automation, config, webDir }) {
     try {
       session = await auth.login(req.data.credential, req.data.shop);
     } catch (error) {
-      console.error(`Sign-in refused: ${error.message}`);
+      // Keep only the first part: the rest of a Google library message can contain the token itself.
+      const reason = error.message.split(':')[0].slice(0, 80);
+      console.error(`Sign-in refused: ${reason}`);
+      await logEvent(db, 'sign_in_refused', reason);
       return res.status(401).json({ error: 'Google sign-in was not accepted' });
     }
     res.cookie('session', session.token, { ...cookie, maxAge: SESSION_DAYS * 86_400_000 });
@@ -94,7 +103,7 @@ export function createApp({ db, auth, chat, automation, config, webDir }) {
     res.json({ orders: rows });
   });
 
-  app.post('/api/chat', limited, user, valid(chatBody), async (req, res) => {
+  app.post('/api/chat', limited, user, limitedAccount, valid(chatBody), async (req, res) => {
     const result = await chat({ ...req.data, shop: req.user.shop, customerId: req.user.id });
     if (!req.accepts(['json', 'text/event-stream']).includes('event-stream')) return res.json(result);
     // The whole answer is checked by the output guard BEFORE the first word is streamed.
@@ -113,6 +122,7 @@ export function createApp({ db, auth, chat, automation, config, webDir }) {
     res.json({ customers: rows.map((c) => ({ ...c, admin: auth.isAdmin(c.email) })) });
   });
 
+  const audit = (req, action) => logEvent(db, 'admin_action', `${req.user.id} ${action}`);
   const findCustomer = async (id) => (await db.query('SELECT * FROM customers WHERE id=$1', [id])).rows[0];
 
   app.post('/api/customers/:id/status', adminOnly, valid(statusBody), async (req, res) => {
@@ -120,6 +130,9 @@ export function createApp({ db, auth, chat, automation, config, webDir }) {
     if (!customer) return res.status(404).json({ error: 'Customer not found' });
     if (auth.isAdmin(customer.email)) return res.status(409).json({ error: 'An admin cannot be blocked' });
     await db.query('UPDATE customers SET active=$2 WHERE id=$1', [customer.id, req.data.active]);
+    // A blocked account must sign in again after it is unblocked.
+    if (!req.data.active) await db.query('DELETE FROM sessions WHERE customer_id=$1', [customer.id]);
+    await audit(req, `${req.data.active ? 'unblocked' : 'blocked'} ${customer.id}`);
     res.json({ id: customer.id, active: req.data.active });
   });
 
@@ -132,6 +145,7 @@ export function createApp({ db, auth, chat, automation, config, webDir }) {
        RETURNING id`,
       [customer.shop, customer.id, req.data.item, req.data.total]
     );
+    await audit(req, `added order ${rows[0].id} for ${customer.id}`);
     res.status(201).json(rows[0]);
   });
 
@@ -150,14 +164,15 @@ export function createApp({ db, auth, chat, automation, config, webDir }) {
     res.json({ approvals: rows });
   });
 
-  const decision = (apply) => async (req, res) => {
+  const decision = (kind, apply) => async (req, res) => {
     const id = Number(req.params.id);
     const done = Number.isInteger(id) ? await apply(id, req.data.approve) : null;
     if (!done) return res.status(409).json({ error: 'Not found or already decided' });
+    await logEvent(db, 'admin_action', `${req.user.id} ${req.data.approve ? 'approved' : 'rejected'} ${kind} ${id}`);
     res.json(done);
   };
-  app.post('/api/approvals/:id/decision', adminOnly, valid(decisionBody), decision((id, ok) => decideApproval(db, id, ok)));
-  app.post('/api/emails/:id/decision', adminOnly, valid(decisionBody), decision((id, ok) => automation.decideEmail(id, ok)));
+  app.post('/api/approvals/:id/decision', adminOnly, valid(decisionBody), decision('refund', (id, ok) => decideApproval(db, id, ok)));
+  app.post('/api/emails/:id/decision', adminOnly, valid(decisionBody), decision('email', (id, ok) => automation.decideEmail(id, ok)));
 
   app.get('/api/stats', adminOnly, async (req, res) => res.json(await getStats(db)));
 

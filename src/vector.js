@@ -27,7 +27,8 @@ export function qdrantStore({ url, key, collection, fetchImpl = fetch }) {
     const response = await fetchImpl(`${base}${path}`, {
       method,
       headers: { 'Content-Type': 'application/json', 'api-key': key },
-      body: body && JSON.stringify(body)
+      body: body && JSON.stringify(body),
+      signal: AbortSignal.timeout(20_000)
     });
     if (!response.ok && response.status !== 404) throw new Error(`Qdrant HTTP ${response.status}`);
     return { found: response.status !== 404, data: response.ok ? await response.json() : null };

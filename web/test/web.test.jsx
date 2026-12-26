@@ -91,7 +91,7 @@ describe('sign in', () => {
     fireEvent.change(screen.getByLabelText('Shop'), { target: { value: 'shop-b' } });
     fireEvent.click(screen.getByText('Continue with Google'));
     fireEvent.click(await screen.findByText('Leave Ali'));
-    await screen.findByText('Sign in to ShopHelp');
+    await screen.findByText('Sign in to AI Helpdesk Agent');
     expect(posts[1]).toEqual(['/api/auth/google', { credential: 'google-token', shop: 'shop-b' }]);
     expect(posts[2][0]).toBe('/api/auth/logout');
   });
@@ -168,7 +168,7 @@ describe('admin page', () => {
     render(<AdminPage />);
     await screen.findByText('Admins only');
     fireEvent.click(screen.getByText('Sign out'));
-    await screen.findByText('Sign in to ShopHelp');
+    await screen.findByText('Sign in to AI Helpdesk Agent');
   });
 
   it('manages customers, approvals and emails, and shows errors', async () => {
@@ -230,6 +230,6 @@ describe('layout', () => {
   it('wraps pages with navigation', () => {
     const tree = RootLayout({ children: 'page' });
     expect(tree.type).toBe('html');
-    expect(metadata.title).toBe('ShopHelp');
+    expect(metadata.title).toBe('AI Helpdesk Agent');
   });
 });

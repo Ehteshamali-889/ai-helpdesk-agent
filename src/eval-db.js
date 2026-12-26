@@ -2,7 +2,7 @@
 // So it uses its own database on the same PostgreSQL server and empties it first.
 import pg from 'pg';
 
-export const EVAL_DATABASE = 'shophelp_eval';
+export const EVAL_DATABASE = 'helpdesk_eval';
 const TABLES = 'customers, orders, messages, approvals, tickets, usage, events, emails, reports, vectors, sessions';
 
 export async function prepareEvalDatabase(databaseUrl, Client = pg.Client) {

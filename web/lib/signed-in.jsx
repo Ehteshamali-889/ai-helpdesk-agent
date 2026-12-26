@@ -56,7 +56,7 @@ export default function SignedIn({ children }) {
   if (user) return children(user, signOut);
   return (
     <div className="gate">
-      <h1>Sign in to ShopHelp</h1>
+      <h1>Sign in to AI Helpdesk Agent</h1>
       <p className="muted">New here? Your account is created the first time you sign in.</p>
       <label className="field">
         Shop

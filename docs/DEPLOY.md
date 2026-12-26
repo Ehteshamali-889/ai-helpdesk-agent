@@ -45,7 +45,7 @@ For real projects use Secret Manager instead of plain environment variables.
 
 ### Deploy
 ```bash
-gcloud run deploy shophelp --source . --region us-central1 --allow-unauthenticated \
+gcloud run deploy ai-helpdesk-agent --source . --region us-central1 --allow-unauthenticated \
   --env-vars-file env.yaml --memory 512Mi --cpu 1 --min-instances 0 --max-instances 1
 ```
 In PowerShell write it on one line. Add the printed URL to **Authorised JavaScript origins** of your Google client,
@@ -54,14 +54,14 @@ then open it and sign in.
 ### Automation on a schedule
 Cloud Run sleeps between requests, so a scheduler wakes it (the free tier includes a few jobs):
 ```bash
-gcloud scheduler jobs create http shophelp-tick --location us-central1 --schedule "*/15 * * * *" --uri "https://YOUR-URL/internal/tick" --http-method POST --headers "x-access-key=YOUR_ADMIN_KEY"
-gcloud scheduler jobs create http shophelp-report --location us-central1 --schedule "55 23 * * *" --uri "https://YOUR-URL/internal/report" --http-method POST --headers "x-access-key=YOUR_ADMIN_KEY"
+gcloud scheduler jobs create http helpdesk-tick --location us-central1 --schedule "*/15 * * * *" --uri "https://YOUR-URL/internal/tick" --http-method POST --headers "x-access-key=YOUR_ADMIN_KEY"
+gcloud scheduler jobs create http helpdesk-report --location us-central1 --schedule "55 23 * * *" --uri "https://YOUR-URL/internal/report" --http-method POST --headers "x-access-key=YOUR_ADMIN_KEY"
 ```
 
 ### Check
 - `https://YOUR-URL/health` returns `{"ok":true}`
 - Ask a policy question, request a refund, approve it on /admin
-- Logs: `gcloud run services logs read shophelp --region us-central1`
+- Logs: `gcloud run services logs read ai-helpdesk-agent --region us-central1`
 
 ### Keep the cost low
 - Keep `--max-instances 1` and `--min-instances 0`.

@@ -74,8 +74,15 @@ export function fromPglite(lite) {
   };
 }
 
+// Neon closes idle connections. Without this handler that would stop the whole server.
+export const logIdleError = (error) => console.error(`Database connection lost: ${error.message}`);
+
 export async function createDb({ databaseUrl = '', dataDir } = {}) {
-  if (databaseUrl) return fromPool(new pg.Pool({ connectionString: databaseUrl, max: 5 }));
+  if (databaseUrl) {
+    const pool = new pg.Pool({ connectionString: databaseUrl, max: 5 });
+    pool.on('error', logIdleError);
+    return fromPool(pool);
+  }
   if (dataDir) mkdirSync(dataDir, { recursive: true });
   const lite = new PGlite(dataDir);
   await lite.waitReady;

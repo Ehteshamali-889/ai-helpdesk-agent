@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createApp, sameKey } from '../src/app.js';
 import { createAuth, googleVerifier } from '../src/auth.js';
+import { inlineScriptHashes } from '../src/security.js';
 import { createServices, ingestDocuments, startServer, startWorker } from '../src/bootstrap.js';
 import { loadConfig } from '../src/config.js';
 import { createMcpServer } from '../src/mcp-server.js';
@@ -24,7 +25,7 @@ const fakeModel = async (url, init) => {
 const config = { ...loadConfig({ GEMINI_API_KEY: 'k', EMBEDDINGS: 'hash', ADMIN_KEY: 'boss', GOOGLE_CLIENT_ID: 'client', ADMIN_EMAILS: 'boss@example.com' }), dataDir: undefined, ratePerMinute: 1000 };
 // Stands in for Google: the "credential" is just the email of the person signing in.
 const verify = async (credential) => {
-  if (credential === 'forged') throw new Error('bad signature');
+  if (credential === 'forged') throw new Error('bad signature: eyJsecret.token');
   const name = credential.split('@')[0];
   return { sub: `sub-${name}`, email: credential, name };
 };
@@ -122,12 +123,47 @@ describe('API', () => {
     await request(app).post('/api/auth/google').send({ credential: 'cara@example.com', shop: 'shop-a' }).expect(401);
     log.mockRestore();
     await status('g-sub-cara', true).expect(200);
-    await request(app).get('/api/me').set('Cookie', victim.cookie).expect(200);
+    await request(app).get('/api/me').set('Cookie', victim.cookie).expect(401);
+    await signIn('cara@example.com');
 
     await status('nobody', false).expect(404);
     await status('g-sub-boss', false).expect(409);
     await admin(request(app).post('/api/customers/nobody/orders')).send({ item: 'x', total: 1 }).expect(404);
     await user(request(app).get('/api/customers')).expect(403);
+  });
+
+  it('sends security headers, stricter in production', async () => {
+    const local = await request(app).get('/api/config').expect(200);
+    expect(local.headers['content-security-policy']).toContain("frame-ancestors 'none'");
+    expect(local.headers['x-content-type-options']).toBe('nosniff');
+    expect(local.headers['cache-control']).toBe('no-store');
+    expect(local.headers['strict-transport-security']).toBeUndefined();
+    const live = await request(createApp({ ...services, auth, config: { ...config, production: true } })).get('/health');
+    expect(live.headers['strict-transport-security']).toContain('max-age');
+    expect(live.headers['referrer-policy']).toBe('strict-origin-when-cross-origin');
+  });
+
+  it('allows only the inline scripts that were built', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'csp-'));
+    writeFileSync(join(dir, 'a.html'), '<script>go()</script><script>go()</script><script src="/x.js"></script><script></script>');
+    expect(inlineScriptHashes(dir)).toEqual([expect.stringMatching(/^'sha256-.+='$/)]);
+    expect(inlineScriptHashes(join(dir, 'missing'))).toEqual([]);
+    expect(inlineScriptHashes(undefined)).toEqual([]);
+  });
+
+  it('records refusals and admin actions', async () => {
+    const { rows } = await services.db.query("SELECT type, detail FROM events WHERE type IN ('sign_in_refused','access_denied','admin_action')");
+    expect(rows).toContainEqual({ type: 'sign_in_refused', detail: 'bad signature' });
+    expect(rows).toContainEqual({ type: 'access_denied', detail: 'ali GET /api/customers' });
+    expect(rows).toContainEqual({ type: 'admin_action', detail: 'g-sub-boss blocked g-sub-cara' });
+    expect(rows).toContainEqual({ type: 'admin_action', detail: 'g-sub-boss unblocked g-sub-cara' });
+  });
+
+  it('limits one account even when its IP address changes', async () => {
+    const small = createApp({ ...services, auth, config: { ...config, ratePerMinute: 1 } });
+    const from = (ip) => user(request(small).post('/api/chat')).set('X-Forwarded-For', ip).send({ ...question, sessionId: ip });
+    await from('1.1.1.1').expect(200);
+    await from('2.2.2.2').expect(429);
   });
 
   it('answers a chat as JSON and as a stream', async () => {
@@ -173,6 +209,14 @@ describe('API', () => {
     await admin(request(app).post('/api/approvals/abc/decision')).send({ approve: true }).expect(409);
     await admin(request(app).post(`/api/approvals/${id}/decision`)).send({}).expect(400);
     await admin(request(app).post('/api/emails/999/decision')).send({ approve: false }).expect(409);
+  });
+
+  it('records a rejected refund', async () => {
+    await services.tools.run('refund_order', { order_id: 106, reason: 'r' }, { shop: 'shop-a', customerId: 'ali' });
+    const [{ id }] = (await admin(request(app).get('/api/approvals')).expect(200)).body.approvals;
+    await admin(request(app).post(`/api/approvals/${id}/decision`)).send({ approve: false }).expect(200);
+    const { rows } = await services.db.query("SELECT detail FROM events WHERE type = 'admin_action'");
+    expect(rows).toContainEqual({ detail: `g-sub-boss rejected refund ${id}` });
   });
 
   it('limits how fast one caller can ask', async () => {

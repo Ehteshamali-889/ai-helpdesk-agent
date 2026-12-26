@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { loadConfig, requireDatabases } from '../src/config.js';
 import { prepareEvalDatabase } from '../src/eval-db.js';
-import { createDb, fromPool, logEvent, migrate, seed } from '../src/db.js';
+import { createDb, fromPool, logEvent, logIdleError, migrate, seed } from '../src/db.js';
 import { seedData, testDb } from './helpers.js';
 
 describe('config', () => {
@@ -63,6 +63,13 @@ describe('database', () => {
     await db.close();
   });
 
+  it('logs a dropped idle connection instead of crashing', () => {
+    const log = vi.spyOn(console, 'error').mockImplementation(() => {});
+    logIdleError(new Error('terminated'));
+    expect(log).toHaveBeenCalledWith('Database connection lost: terminated');
+    log.mockRestore();
+  });
+
   it('commits or rolls back a pool transaction and always releases the client', async () => {
     const log = [];
     const client = { query: async (sql) => log.push(sql), release: () => log.push('release') };
@@ -103,7 +110,7 @@ describe('real databases', () => {
     for (const failure of [null, Object.assign(new Error('exists'), { code: '42P04' })]) {
       const log = [];
       const url = await prepareEvalDatabase(main, fakeClient(failure, log));
-      expect(url).toBe('postgres://u:p@host/shophelp_eval?sslmode=require');
+      expect(url).toBe('postgres://u:p@host/helpdesk_eval?sslmode=require');
       const drop = log.find(([, sql]) => sql.startsWith('DROP'));
       expect(drop[0]).toBe(url);
     }

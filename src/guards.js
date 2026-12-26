@@ -48,8 +48,14 @@ export function checkOutput(text, forbidden = []) {
 
 export function rateLimiter(perMinute, clock = Date.now) {
   const hits = new Map();
+  let sweptAt = clock();
   return (key) => {
     const now = clock();
+    // Forget idle callers once a minute, so memory cannot grow without limit.
+    if (now - sweptAt >= 60_000) {
+      for (const [name, times] of hits) if (now - times.at(-1) >= 60_000) hits.delete(name);
+      sweptAt = now;
+    }
     const recent = (hits.get(key) ?? []).filter((t) => now - t < 60_000);
     const allowed = recent.length < perMinute;
     if (allowed) recent.push(now);

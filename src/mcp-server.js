@@ -11,7 +11,7 @@ const inputs = {
 
 // ctx (shop and customer) is fixed when the server starts, so a client cannot switch identity.
 export function createMcpServer(tools, ctx) {
-  const server = new McpServer({ name: 'shophelp', version: '1.0.0' });
+  const server = new McpServer({ name: 'ai-helpdesk-agent', version: '1.0.0' });
   for (const { function: { name, description } } of tools.definitions) {
     server.registerTool(name, { description, inputSchema: inputs[name] }, async (args) => ({
       content: [{ type: 'text', text: JSON.stringify(await tools.run(name, args, ctx)) }]

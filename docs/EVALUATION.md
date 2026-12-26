@@ -1,4 +1,4 @@
-# How ShopHelp is evaluated
+# How AI Helpdesk Agent is evaluated
 
 Normal tests check the CODE (fake model, same result every time).
 Evaluation checks the AI BEHAVIOUR (real model, can differ between runs).

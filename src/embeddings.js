@@ -37,7 +37,10 @@ export function createEmbedder({ embeddings, geminiKey, embeddingModel }, fetchI
       const request = () => fetchImpl('https://generativelanguage.googleapis.com/v1beta/openai/embeddings', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${geminiKey}` },
-        body: JSON.stringify({ model: embeddingModel, input: texts })
+        body: JSON.stringify({ model: embeddingModel, input: texts }),
+        signal: AbortSignal.timeout(20_000)
+      }).catch(() => {
+        throw new LlmUnavailableError('Embedding failed: no response');
       });
       let response = await request();
       // Free tiers limit requests per minute: wait and try twice more.

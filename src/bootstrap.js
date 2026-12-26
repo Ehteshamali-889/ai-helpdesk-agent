@@ -60,7 +60,7 @@ export async function startServer(config, { fetchImpl, log = console, verify } =
   const server = app.listen(config.port);
   await new Promise((resolve, reject) => server.once('listening', resolve).once('error', reject));
   const stopWorker = startWorker(services.automation, config.workerIntervalMs, log);
-  log.log(`ShopHelp on http://localhost:${server.address().port} | models: ${config.providers.map((p) => p.name).join(', ') || 'NONE (add a key to .env)'} | embeddings: ${config.embeddings} | vectors: ${services.vectorStore}`);
+  log.log(`AI Helpdesk Agent on http://localhost:${server.address().port} | models: ${config.providers.map((p) => p.name).join(', ') || 'NONE (add a key to .env)'} | embeddings: ${config.embeddings} | vectors: ${services.vectorStore}`);
   return {
     ...services,
     server,

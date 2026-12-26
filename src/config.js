@@ -47,7 +47,7 @@ export function loadConfig(env = process.env) {
     ragMinScore: num(env.RAG_MIN_SCORE, embeddings === 'gemini' ? 0.45 : 0.12),
     qdrantUrl: env.QDRANT_URL || '',
     qdrantKey: env.QDRANT_API_KEY || '',
-    qdrantCollection: env.QDRANT_COLLECTION || 'shophelp',
+    qdrantCollection: env.QDRANT_COLLECTION || 'ai-helpdesk-agent',
     googleClientId: env.GOOGLE_CLIENT_ID || '',
     adminEmails: (env.ADMIN_EMAILS || '').split(',').map((e) => e.trim().toLowerCase()).filter(Boolean),
     adminKey: env.ADMIN_KEY || '',

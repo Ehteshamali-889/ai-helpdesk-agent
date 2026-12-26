@@ -45,6 +45,13 @@ describe('guards', () => {
     now = 61_000;
     expect(allow('a')).toBe(true);
     expect(rateLimiter(1)('x')).toBe(true);
+    // The once-a-minute cleanup must not forget a caller who is still active.
+    let time = 0;
+    const one = rateLimiter(1, () => time);
+    time = 30_000;
+    expect(one('busy')).toBe(true);
+    time = 61_000;
+    expect(one('busy')).toBe(false);
   });
 });
 

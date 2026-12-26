@@ -134,3 +134,10 @@ describe('pgvector store (real PostgreSQL with the vector extension)', () => {
     expect(createStore({}, {}).name).toBe('memory');
   });
 });
+
+describe('an embedding service that does not answer', () => {
+  it('is reported like any other model failure', async () => {
+    const embedder = createEmbedder({ embeddings: 'gemini', geminiKey: 'k', embeddingModel: 'm' }, async () => { throw new Error('timeout'); });
+    await expect(embedder.embed(['a'])).rejects.toThrow('Embedding failed: no response');
+  });
+});

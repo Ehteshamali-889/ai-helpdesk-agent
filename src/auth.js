@@ -43,6 +43,7 @@ export function createAuth({ db, adminEmails, verify }) {
       const account = await accountFor(await verify(credential), shop);
       if (!account.active) throw new Error('This account is blocked');
       const token = randomBytes(32).toString('hex');
+      await db.query('DELETE FROM sessions WHERE expires <= now()');
       // Only a hash is stored: a leaked database does not give anyone a working session.
       await db.query(
         `INSERT INTO sessions (token_hash, customer_id, expires) VALUES ($1,$2, now() + ($3 || ' days')::interval)`,
